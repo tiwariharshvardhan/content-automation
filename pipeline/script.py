@@ -1,18 +1,9 @@
-"""Topic -> research -> script JSON, saved as output/<job_id>/job.json.
-
-Usage: .venv/bin/python -m pipeline.script "aasmaan neela kyun hai, 3 wallpaper bana"
-"""
-import argparse
+"""Research notes -> video script / wallpaper prompts (JSON)."""
 import json
-import re
-import time
-from pathlib import Path
 from google.genai import types
 from pydantic import BaseModel, Field
 
 from .gcp import TEXT_MODEL, client
-from .request import parse_request
-from .research import research
 
 MAX_SECONDS = 32  # 4 clips x 8 sec
 
@@ -100,36 +91,3 @@ def validate(script: dict, n_wallpapers: int) -> list[str]:
     if not 15 <= total <= MAX_SECONDS:
         problems.append(f"total duration {total}s not in 15-{MAX_SECONDS}")
     return problems
-
-
-def new_job(topic: str, n_wallpapers: int, mode: str = "both") -> Path:
-    slug = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:40] or "job"
-    job_dir = Path("output") / f"{time.strftime('%Y%m%d-%H%M%S')}-{slug}"
-    res = research(topic)
-    job = {
-        "topic": topic,
-        "mode": mode,
-        "wallpapers": n_wallpapers,
-        "status": "script_review",
-        "research": res,
-        "script": write_script(topic, res["notes"], n_wallpapers, mode),
-    }
-    job_dir.mkdir(parents=True)  # only after success, so failed runs leave no empty folders
-    save_job(job_dir, job)
-    return job_dir
-
-
-def load_job(job_dir: Path) -> dict:
-    return json.loads((job_dir / "job.json").read_text())
-
-
-def save_job(job_dir: Path, job: dict) -> None:
-    (job_dir / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=2))
-
-
-if __name__ == "__main__":
-    p = argparse.ArgumentParser()
-    p.add_argument("request", help='e.g. "chand pe daag kyun, 3 wallpaper bana"')
-    topic, mode, n = parse_request(p.parse_args().request)
-    d = new_job(topic, n, mode)
-    print(d / "job.json")

@@ -49,12 +49,12 @@ Cloud Run service (FastAPI, Python) — ek hi container: website + API + backgro
    └─ ffmpeg (container ke andar): clips jodna + Hindi captions
 ```
 
-- **State:** `job.json` bucket mein (abhi local `output/` mein hai — wahi format). DB nahi.
+- **State:** `output/<job_id>/job.json` + files. Cloud Run pe bucket ko `output/` par **volume mount** karenge — code wahi local files wala, alag storage code nahi. DB nahi.
 - **Lambe kaam** (wallpapers ~min, Veo clips ~min): API turant job_id lautaati hai, kaam background thread mein, browser poll karta hai.
   - Cloud Run: `--no-cpu-throttling --min-instances=1 --max-instances=1` taaki background kaam beech mein na ruke.
   - *shortcut:* instance restart pe chalta hua kaam ruk jaata hai (jo files ban chuki, bucket mein safe). Demo ke liye theek; real use ke liye Cloud Run Jobs / Cloud Tasks.
 - **Voice:** browser mic record (MediaRecorder) → `/api/transcribe` → Gemini Hindi/Hinglish text → text box mein aa jaata hai, user dekh ke bhejta hai.
-- **Intent:** bolne mein sentence messy hote hain, to topic / mode / count Gemini nikalega (abhi wala regex parser fallback/test ke liye).
+- **Intent:** voice ko Gemini Roman Hinglish + digits mein likhta hai ("teen" → "3"), phir wahi `pipeline/request.py` parser mode/count nikalta hai. Alag Gemini intent call nahi.
 - **Downloads:** files API se stream (`/api/jobs/<id>/files/<name>`), "sab download" = zip.
 
 ### API
@@ -83,13 +83,14 @@ Cloud Run service (FastAPI, Python) — ek hi container: website + API + backgro
 | Script / wallpaper prompts | `pipeline/script.py` | ✅ (storage local → bucket karna) |
 | Wallpapers (2K, chunked, 429 retry) | `pipeline/images.py`, `pipeline/chunker.py` | ✅ |
 | Mode / count parser | `pipeline/request.py` | ✅ (Gemini intent ke saath fallback) |
-| Telegram bot | `bot.py` | ❌ hatana hai |
+| Website + API | `app.py`, `web/index.html`, `pipeline/jobs.py`, `pipeline/transcribe.py` | ✅ local |
 
 ## Build order
 
-1. **Cleanup** — `bot.py`, Telegram dependency, `TELEGRAM_*` env hatao. Storage bucket banao, `job.json` + files bucket mein.
-2. **API + background jobs** (FastAPI) — wallpaper flow end-to-end local pe.
-3. **Website** — ek page: text + mic, wallpaper grid + download, job progress.
+1. ✅ **Cleanup** — Telegram bot hata diya.
+2. ✅ **API + background jobs** (`app.py`, `pipeline/jobs.py`).
+3. ✅ **Website** (`web/index.html`) — text + mic, wallpaper grid + download + zip, script review (Approve / Edit / Reject). Local pe browser mein test kiya.
+   Local chalao: `.venv/bin/uvicorn app:app --port 8080` → http://localhost:8080
 4. **Deploy** — Dockerfile (Python + ffmpeg), Cloud Run, live link. *Is step ke baad demo-able link (wallpapers).*
 5. **Video: script review** card (Approve / Edit / Reject).
 6. **Scene images + review** (Approve / Redo N).

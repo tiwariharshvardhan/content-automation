@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Content Studio</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e9ecf1; --muted:#9aa3b2; --accent:#7c9cff; --ok:#3fb27f; --bad:#e5534b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:860px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:1.5rem; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  textarea { width:100%; min-height:84px; resize:vertical; background:#0b0d11; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit; }
+  textarea:focus-visible, button:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  button, .btn { background:var(--accent); color:#0b0d11; border:0; border-radius:8px; padding:10px 16px; font:inherit; font-weight:600; cursor:pointer; text-decoration:none; display:inline-block; }
+  button.secondary, .btn.secondary { background:transparent; color:var(--text); border:1px solid var(--line); }
+  button.ok { background:var(--ok); } button.bad { background:var(--bad); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  #mic.rec { background:var(--bad); color:#fff; }
+  .hint { color:var(--muted); font-size:.875rem; }
+  .status { display:flex; align-items:center; gap:8px; color:var(--muted); }
+  .spin { width:14px; height:14px; border:2px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:s 1s linear infinite; }
+  @keyframes s { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation:none; } }
+  .err { color:var(--bad); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:12px; margin-top:12px; }
+  .grid figure { margin:0; } .grid img { width:100%; aspect-ratio:9/16; object-fit:cover; border-radius:8px; display:block; background:#0b0d11; }
+  .grid figcaption { margin-top:6px; }
+  .scene { border-top:1px solid var(--line); padding-top:10px; margin-top:10px; }
+  .scene b { color:var(--accent); }
+  .narr { font-size:1.05rem; }
+  h2 { font-size:1.15rem; margin:0 0 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Content Studio</h1>
+  <p class="sub">Topic bolo ya likho — wallpapers ya short video. Jaise: <i>"chand pe daag kyun hote hain, 3 wallpaper bana"</i> ya <i>"... clip bana"</i></p>
+
+  <form class="card" id="form">
+    <label for="text" class="hint">Kya chahiye?</label>
+    <textarea id="text" maxlength="500" placeholder="samundar ka paani khaara kyun hota hai, 2 wallpaper bana"></textarea>
+    <div class="row">
+      <button type="submit" id="send">Bhejo</button>
+      <button type="button" id="mic" class="secondary" aria-pressed="false">🎤 Bolo</button>
+      <span class="hint" id="micHint" aria-live="polite"></span>
+    </div>
+  </form>
+
+  <section id="job" aria-live="polite"></section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const STATUS = {
+  researching: "Research ho rahi hai…", writing: "Script / prompts likh rahe hain…",
+  making_wallpapers: "Wallpapers ban rahe hain…", revising: "Script badal rahi hai…",
+  script_review: "Script ready — review karo", script_approved: "Script approved ✅ (video steps jald aayenge)",
+  rejected: "Rejected", done: "Ho gaya ✅", error: "Error",
+};
+const BUSY = new Set(["researching", "writing", "making_wallpapers", "revising"]);
+let jobId = new URLSearchParams(location.hash.slice(1)).get("job");
+let timer = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || `Error ${r.status}`);
+  return data;
+}
+
+$("#form").onsubmit = async e => {
+  e.preventDefault();
+  const text = $("#text").value.trim();
+  if (!text) return $("#text").focus();
+  $("#send").disabled = true;
+  try {
+    const { id } = await api("/api/jobs", { method: "POST", body: JSON.stringify({ text }) });
+    openJob(id);
+  } catch (err) { $("#job").innerHTML = `<div class="card err">${esc(err.message)}</div>`; }
+  finally { $("#send").disabled = false; }
+};
+
+function openJob(id) {
+  jobId = id; location.hash = "job=" + id;
+  clearTimeout(timer); poll();
+}
+
+async function poll() {
+  if (!jobId) return;
+  try {
+    const job = await api(`/api/jobs/${jobId}`);
+    render(job);
+    const busy = BUSY.has(job.status) || job.wallpaper_status === "making";
+    if (busy) timer = setTimeout(poll, 4000);
+  } catch (err) { $("#job").innerHTML = `<div class="card err">${esc(err.message)}</div>`; }
+}
+
+function render(job) {
+  const busy = BUSY.has(job.status);
+  const what = { wallpaper: `${job.wallpapers} wallpapers`, video: "video", both: `video + ${job.wallpapers} wallpapers` }[job.mode];
+  let h = `<div class="card"><h2>${esc(job.script?.title || job.topic)}</h2>
+    <div class="status">${busy ? '<span class="spin" aria-hidden="true"></span>' : ""}
+    <span>${esc(STATUS[job.status] || job.status)} · ${esc(what)}</span></div>
+    ${job.error ? `<p class="err">${esc(job.error)}</p>` : ""}</div>`;
+
+  const s = job.script;
+  if (s?.scenes) {
+    const total = s.scenes.reduce((a, x) => a + x.duration, 0);
+    h += `<div class="card"><h2>📝 Script · ${total} sec · ${s.scenes.length} clips</h2>
+      <p><i>Hook:</i> ${esc(s.hook)}</p><p class="hint">Style: ${esc(s.style)}${s.characters ? "<br>Character: " + esc(s.characters) : ""}</p>
+      ${s.scenes.map((x, i) => `<div class="scene"><b>Clip ${i + 1} · ${x.duration}s</b>
+        <div class="narr">🗣 ${esc(x.narration)}</div><div class="hint">💬 ${esc(x.caption)}</div></div>`).join("")}`;
+    if (job.status === "script_review") {
+      h += `<div class="row"><button class="ok" data-act="approve">✅ Approve</button>
+        <button class="bad" data-act="reject">❌ Reject</button></div>
+        <label for="fb" class="hint" style="display:block;margin-top:12px">Kya badalna hai?</label>
+        <textarea id="fb" placeholder="narration chhoti karo, hook aur strong"></textarea>
+        <div class="row"><button class="secondary" data-act="edit">✏️ Edit bhejo</button></div>`;
+    }
+    h += `</div>`;
+  }
+
+  if (job.mode !== "video") {
+    const making = job.status === "making_wallpapers" || job.wallpaper_status === "making";
+    h += `<div class="card"><h2>🖼 Wallpapers · ${job.files.length}/${job.wallpapers}</h2>`;
+    if (making) h += `<div class="status"><span class="spin" aria-hidden="true"></span><span>Ban rahe hain… (2–5 min)</span></div>`;
+    if (job.files.length) {
+      h += `<div class="grid">${job.files.map((f, i) => `<figure>
+        <a href="/api/jobs/${jobId}/files/${f}" target="_blank" rel="noopener"><img src="/api/jobs/${jobId}/files/${f}" alt="Wallpaper ${i + 1}" loading="lazy"></a>
+        <figcaption><a class="btn secondary" href="/api/jobs/${jobId}/files/${f}?download=true">⬇ Download</a></figcaption></figure>`).join("")}</div>`;
+      if (!making && job.files.length > 1) h += `<div class="row"><a class="btn" href="/api/jobs/${jobId}/zip">⬇ Sab download (zip)</a></div>`;
+    }
+    (job.wallpaper_errors || []).forEach(e => h += `<p class="err hint">⚠️ ${esc(e)}</p>`);
+    h += `</div>`;
+  }
+  const fb = $("#fb"), typed = fb?.value, focused = document.activeElement === fb;  // keep feedback across polls
+  $("#job").innerHTML = h;
+  if (typed && $("#fb")) $("#fb").value = typed;
+  if (focused) $("#fb")?.focus();
+  document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act(b.dataset.act));
+}
+
+async function act(action) {
+  const feedback = $("#fb")?.value || "";
+  if (action === "edit" && !feedback.trim()) return $("#fb").focus();
+  document.querySelectorAll("[data-act]").forEach(b => b.disabled = true);
+  try { await api(`/api/jobs/${jobId}/script`, { method: "POST", body: JSON.stringify({ action, feedback }) }); }
+  catch (err) { alert(err.message); }
+  clearTimeout(timer); poll();
+}
+
+// Voice: record -> server transcribes -> text box (user checks, then sends)
+let rec = null;
+$("#mic").onclick = async () => {
+  const mic = $("#mic"), hint = $("#micHint");
+  if (rec) { rec.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = [];
+    rec = new MediaRecorder(stream);
+    rec.ondataavailable = e => chunks.push(e.data);
+    rec.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      rec = null; mic.classList.remove("rec"); mic.textContent = "🎤 Bolo"; mic.setAttribute("aria-pressed", "false");
+      hint.textContent = "Samajh rahe hain…"; mic.disabled = true;
+      try {
+        const fd = new FormData(); fd.append("audio", new Blob(chunks, { type: chunks[0]?.type }), "voice");
+        const r = await fetch("/api/transcribe", { method: "POST", body: fd });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || "Fail");
+        $("#text").value = d.text; hint.textContent = "Check karke Bhejo dabao";
+      } catch (err) { hint.textContent = "❌ " + err.message; }
+      finally { mic.disabled = false; }
+    };
+    rec.start();
+    mic.classList.add("rec"); mic.textContent = "⏹ Ruko"; mic.setAttribute("aria-pressed", "true");
+    hint.textContent = "Bol rahe ho… khatam ho to Ruko dabao";
+  } catch (err) { hint.textContent = "❌ Mic permission nahi mili"; }
+};
+
+window.onhashchange = () => {  // back/forward or pasted link to another job
+  const id = new URLSearchParams(location.hash.slice(1)).get("job");
+  if (id && id !== jobId) openJob(id);
+};
+if (jobId) poll();
+</script>
+</body>
+</html>
