@@ -1,5 +1,6 @@
 """Website + API. Run locally: .venv/bin/uvicorn app:app --reload --port 8080"""
 import io
+import time
 import zipfile
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from pipeline import jobs
 from pipeline.transcribe import transcribe
 
 app = FastAPI()
+jobs.recover_interrupted()  # jobs cut off by a restart become reviewable/retryable again
 MAX_AUDIO = 10 * 1024 * 1024
 
 
@@ -74,6 +76,7 @@ def api_get(job_id: str):
     d = _dir(job_id)
     job = jobs.load(job_id)
     job.pop("research", None)  # big + internal
+    job["now"] = time.time()  # server clock, so the page's progress estimate isn't thrown off by clock skew
     if job.get("mode") == "wallpaper" and "script" in job:
         job["script"] = {"title": job["script"]["title"]}  # wallpaper prompts stay hidden
     elif "script" in job:

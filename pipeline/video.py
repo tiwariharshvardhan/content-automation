@@ -1,16 +1,20 @@
 import base64
 import logging
+import random
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .chunker import VIDEO_PER_BATCH, chunk
+from .chunker import VIDEO_PER_BATCH
 from .gcp import VIDEO_MODEL, client
 from .images import scene_path
 
 POLL_SECONDS = 10
 MAX_WAIT = 15 * 60
 DONE = {"completed", "failed", "cancelled", "incomplete"}
+# Site-wide cap on clips rendering at once (all jobs share it)
+SLOTS = threading.BoundedSemaphore(VIDEO_PER_BATCH)
 
 
 def clip_path(job_dir: Path, i: int) -> Path:
@@ -32,8 +36,9 @@ def _video_bytes(interaction) -> bytes:
     return v.data if isinstance(v.data, bytes) else base64.b64decode(v.data)
 
 
-def animate(image: bytes, prompt: str, duration: int, out: Path, tries: int = 4) -> Path:
-    """Omni 1.2 Flash, image-to-video: the image is the first frame of the clip."""
+def animate(image: bytes, prompt: str, duration: int, out: Path, tries: int = 5, on_start=None) -> Path:
+    """Omni 1.2 Flash, image-to-video: the image is the first frame of the clip.
+    on_start: called once when this clip first gets a slot (drives the progress bar)."""
     out.parent.mkdir(exist_ok=True)
     request = dict(
         model=VIDEO_MODEL,
@@ -46,14 +51,17 @@ def animate(image: bytes, prompt: str, duration: int, out: Path, tries: int = 4)
     )
     for attempt in range(1, tries + 1):
         try:
-            c = client()
-            it = c.interactions.create(**request)
-            start = time.time()
-            while it.status not in DONE:
-                if time.time() - start > MAX_WAIT:
-                    raise TimeoutError("video took more than 15 min")
-                time.sleep(POLL_SECONDS)
-                it = c.interactions.get(it.id)
+            with SLOTS:  # held while rendering, released during the backoff sleep
+                if on_start and attempt == 1:
+                    on_start()
+                c = client()
+                it = c.interactions.create(**request)
+                start = time.time()
+                while it.status not in DONE:
+                    if time.time() - start > MAX_WAIT:
+                        raise TimeoutError("video took more than 15 min")
+                    time.sleep(POLL_SECONDS)
+                    it = c.interactions.get(it.id)
             if it.status != "completed":
                 why = "; ".join(getattr(e, "message", None) or str(e) for e in (it.errors or []))
                 raise RuntimeError(f"video {it.status}: {why or 'no reason given'}")
@@ -62,8 +70,8 @@ def animate(image: bytes, prompt: str, duration: int, out: Path, tries: int = 4)
         except Exception as e:
             if attempt == tries:
                 raise
-            wait = 30 * 2 ** (attempt - 1) if "429" in str(e) else 5
-            logging.warning("video retry %d for %s in %ds: %s", attempt, out.name, wait, str(e)[:120])
+            wait = min(60, 15 * 2 ** (attempt - 1)) + random.uniform(0, 5) if "429" in str(e) else 5
+            logging.warning("video retry %d for %s in %.0fs: %s", attempt, out.name, wait, str(e)[:120])
             time.sleep(wait)
     # Outside the retry loop: a local write error must never trigger another paid video call
     out.write_bytes(video)
@@ -77,24 +85,18 @@ def generate_clip(job_dir: Path, script: dict, i: int) -> Path:
 
 
 def _run_batches(work: list[tuple[int, callable]]) -> list[str]:
+    """Runs up to VIDEO_PER_BATCH at once; the next clip starts as soon as any slot frees up."""
     errors = []
-    for batch in chunk(work, VIDEO_PER_BATCH):
-        with ThreadPoolExecutor(len(batch)) as pool:
-            futures = [(i, pool.submit(fn)) for i, fn in batch]
-            for i, f in futures:
-                try:
-                    f.result()
-                except Exception as e:
-                    errors.append(f"clip_{i + 1:02d}: {e}"[:300])
+    if not work:
+        return errors
+    with ThreadPoolExecutor(min(VIDEO_PER_BATCH, len(work))) as pool:
+        futures = [(i, pool.submit(fn)) for i, fn in work]
+        for i, f in futures:
+            try:
+                f.result()
+            except Exception as e:
+                errors.append(f"clip_{i + 1:02d}: {e}"[:300])
     return errors
-
-
-def animate_images(job_dir: Path, images: list[Path], prompts: list[str], duration: int) -> list[str]:
-    """Create flow: one clip per generated image. Returns error messages."""
-    work = [(i, lambda img=img, p=p, i=i: animate(img.read_bytes(), p + " No subtitles, no on-screen text, no watermark.",
-                                                  duration, clip_path(job_dir, i)))
-            for i, (img, p) in enumerate(zip(images, prompts))]
-    return _run_batches(work)
 
 
 def generate_clips(job_dir: Path, script: dict, only: list[int] | None = None) -> list[str]:

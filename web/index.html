@@ -169,8 +169,17 @@
   .frame video { background:#000; }
   .frame .tag { position:absolute; left:8px; top:8px; padding:2px 8px; border-radius:6px; background:rgba(255,255,255,.88); font-size:12px; line-height:18px;
     font-weight:500; color:var(--plum); font-variant-numeric:tabular-nums; pointer-events:none; }
-  .frame.empty { display:grid; place-items:center; border-style:dashed; }
+  .frame.empty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; border-style:dashed; }
   .frame.empty span { font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .frame.empty .tile-pct { font:600 28px/1 var(--head); color:var(--plum); font-variant-numeric:tabular-nums; }
+  .frame.empty .tile-pct:empty { display:none; }
+  .frame .fill { position:absolute; left:0; right:0; bottom:0; height:4px; background:var(--gold); transform-origin:left; transform:scaleX(0);
+    transition:transform .6s linear; z-index:1; }
+  .pct { margin-left:4px; font-weight:600; color:var(--goldDark); font-variant-numeric:tabular-nums; }
+  .pct:empty { display:none; }
+  .pct::before { content:"· "; color:var(--muted); font-weight:400; }
+  .bar-total { height:6px; border-radius:3px; background:var(--blush); overflow:hidden; margin-top:16px; }
+  .bar-total i { display:block; height:100%; background:var(--plum); transform-origin:left; transform:scaleX(0); transition:transform .6s linear; }
   .frame.pending::after { content:""; position:absolute; inset:0; background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.7) 50%,transparent 70%);
     transform:translateX(-100%); animation:shine 1.8s var(--ease) infinite; }
   @keyframes shine { to { transform:translateX(100%); } }
@@ -269,7 +278,7 @@ const errLine = e => `<p class="err">${icon("warn")}<span>${esc(e)}</span></p>`;
 const STATUS = {
   improving: "Improving your prompt", researching: "Researching", writing: "Writing", making_wallpapers: "Rendering images", revising: "Revising script",
   script_review: "Waiting for your review", making_scenes: "Rendering scene frames · 2–4 min",
-  scene_review: "Waiting for your review", making_clips: "Rendering clips · 3–10 min",
+  scene_review: "Waiting for your review", making_clips: "Rendering clips",
   clips_done: "Clips ready", rejected: "Rejected", done: "Done", error: "Failed",
 };
 const BUSY = new Set(["improving", "researching", "writing", "making_wallpapers", "revising", "making_scenes", "making_clips"]);
@@ -282,7 +291,7 @@ const TRACK = {
 const FINISHED = new Set(["clips_done", "done"]);
 
 let jobId = new URLSearchParams(location.hash.slice(1)).get("job");
-let timer = null, lastHtml = "";
+let timer = null, lastHtml = "", lastJob = null, clockOffset = 0;
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
@@ -335,7 +344,8 @@ async function poll() {
   if (!jobId) return;
   try {
     const job = await api(`/api/jobs/${jobId}`);
-    render(job);
+    lastJob = job; clockOffset = job.now ? job.now - Date.now() / 1000 : 0;
+    render(job); tick();
     const busy = BUSY.has(job.status) || job.wallpaper_status === "making";
     if (busy) timer = setTimeout(poll, 4000);
   } catch (err) { $("#job").innerHTML = `<div class="panel">${errLine(err.message)}</div>`; lastHtml = ""; }
@@ -356,8 +366,75 @@ function track(job) {
   }).join("")}</div>`;
 }
 
-function frame({ src, kind, tag, href }) {
-  if (!src) return `<div class="frame empty ${kind === "pending" ? "pending" : ""}"><span>${esc(tag)}</span></div>`;
+/* Progress. The APIs report no percentage, so each item is estimated from when it started
+   against its typical time (curve slows near the end and holds at 95% until the file exists). */
+const EXPECT = { llm: 12, research: 25, write: 15, image: 28, clip: 65 };
+const est = (since, secs) => since == null ? 0 : Math.min(.95, .95 * (1 - Math.exp(-2 * Math.max(0, since) / secs)));
+
+function progress(job, now) {
+  const items = {}, stage = now - (job.stage_at || now), starts = job.item_starts || {};
+  const p = job.plan, files = new Set(job.files || []);
+  const has = name => files.has(name) || (job.clip_files || {})[name] || (job.scene_files || {})[name];
+  // Not started yet (waiting for a slot): no number on the tile, counts as 0 in the total
+  const item = (name, kind, from) => {
+    const v = has(name) ? 1 : from == null ? null : est(now - from, EXPECT[kind]);
+    items[name] = v;
+    return v || 0;
+  };
+  const avg = (parts, weights) => parts.reduce((a, x, i) => a + x * weights[i], 0) / weights.reduce((a, b) => a + b, 0);
+
+  if (job.mode === "create") {
+    if (FINISHED.has(job.status)) return { total: 1, items };
+    const n = p ? p.image_prompts.length : 2, video = p ? p.make_video : false;
+    const parts = [p ? 1 : est(stage, EXPECT.llm)], weights = [1];
+    for (let i = 1; i <= n; i++) {
+      parts.push(item(`wallpaper_${pad(i)}.png`, "image", starts[`wallpaper_${pad(i)}.png`])); weights.push(1);
+      if (video) { parts.push(item(`clip_${pad(i)}.mp4`, "clip", starts[`clip_${pad(i)}.mp4`])); weights.push(2); }
+    }
+    return { total: avg(parts, weights), items };
+  }
+  if (job.mode === "wallpaper" || job.status === "researching" || job.status === "writing" || job.status === "revising") {
+    if (job.status === "done") return { total: 1, items };
+    const n = job.wallpapers || 2;
+    const research = job.status === "researching" ? est(stage, EXPECT.research) : 1;
+    const write = job.status === "researching" ? 0 : ["writing", "revising"].includes(job.status) ? est(stage, EXPECT.write) : 1;
+    const imgs = [...Array(n)].map((_, i) => job.status === "making_wallpapers" ? item(`wallpaper_${pad(i + 1)}.png`, "image", job.stage_at) : 0);
+    if (job.mode !== "wallpaper") return { total: avg([research, write], [1, 1]), items };
+    return { total: avg([research, write, ...imgs], [1, 1, ...imgs.map(() => 1)]), items };
+  }
+  // Explainer render stages: progress of the current stage only (reviews sit in between)
+  const s = job.script?.scenes || [];
+  if (job.status === "making_scenes") {
+    const todo = job.redoing ? [job.redoing - 1] : s.map((_, i) => i);
+    const parts = todo.map(i => job.redoing ? (items[`scene_${pad(i + 1)}.png`] = est(stage, EXPECT.image)) : item(`scene_${pad(i + 1)}.png`, "image", job.stage_at));
+    return { total: parts.length ? avg(parts, parts.map(() => 1)) : 0, items };
+  }
+  if (job.status === "making_clips") {
+    const parts = s.map((_, i) => item(`clip_${pad(i + 1)}.mp4`, "clip", job.stage_at));
+    return { total: parts.length ? avg(parts, parts.map(() => 1)) : 0, items };
+  }
+  return { total: null, items };
+}
+
+function tick() {
+  if (!lastJob) return;
+  const { total, items } = progress(lastJob, Date.now() / 1000 + clockOffset);
+  const busy = BUSY.has(lastJob.status) || lastJob.wallpaper_status === "making";
+  const val = k => k === "total" ? (busy ? total : null) : items[k];
+  document.querySelectorAll("[data-pct]").forEach(el => {
+    const v = val(el.dataset.pct);
+    el.textContent = v == null ? "" : `${Math.floor(v * 100)}%`;
+  });
+  document.querySelectorAll("[data-fill]").forEach(el => {
+    const v = val(el.dataset.fill);
+    el.style.transform = `scaleX(${v == null ? 0 : v})`;
+  });
+}
+setInterval(tick, 500);
+
+function frame({ src, kind, tag, href, key }) {
+  if (!src) return `<div class="frame empty ${kind === "pending" ? "pending" : ""}">${kind === "pending" && key
+    ? `<span class="tile-pct" data-pct="${key}"></span>` : ""}<span>${esc(tag)}</span>${kind === "pending" && key ? `<i class="fill" data-fill="${key}"></i>` : ""}</div>`;
   const media = kind === "video"
     ? `<video src="${src}" controls playsinline preload="metadata"></video>`
     : `<img src="${src}" alt="${esc(tag)}" loading="lazy">`;
@@ -375,9 +452,10 @@ function render(job) {
   $("#jobMeta").textContent = jobId ? `job ${jobId}` : "";
 
   let h = `<div class="panel"><div class="panel-head"><h2>${esc(p?.title || job.script?.title || job.topic)}</h2><span class="meta">${esc(what)}</span></div>
-    <span class="state"><span class="dot ${dot}"></span>${esc(STATUS[job.status] || job.status)}</span>
+    <span class="state"><span class="dot ${dot}"></span>${esc(job.status === "making_wallpapers" && p?.make_video ? "Rendering images and clips" : STATUS[job.status] || job.status)}<span class="pct" data-pct="total"></span></span>
+    <div class="bar-total" ${busy ? "" : "hidden"}><i data-fill="total"></i></div>
     ${track(job)}
-    ${job.error ? errLine(job.error) : ""}</div>`;
+    ${job.error ? errLine(job.error) : ""}${job.notice ? errLine(job.notice) : ""}</div>`;
 
   if (job.mode === "create") {
     h += `<div class="panel"><div class="panel-head"><h3>Improved prompt</h3><span class="meta">Your idea, rewritten by the LLM</span></div>
@@ -415,7 +493,7 @@ function render(job) {
     if (making && job.redoing) h += `<p class="state" style="margin:0 0 16px"><span class="dot live"></span>Redoing ${pad(job.redoing)}</p>`;
     h += `<div class="grid">${s.scenes.map((x, i) => {
       const f = `scene_${pad(i + 1)}.png`, v = job.scene_files[f];
-      return `<figure>${frame({ src: v && `/api/jobs/${jobId}/files/${f}?v=${v}`, kind: making ? "pending" : "img", tag: `${pad(i + 1)} · ${tc(x.duration)}` })}
+      return `<figure>${frame({ src: v && `/api/jobs/${jobId}/files/${f}?v=${v}`, kind: making ? "pending" : "img", tag: `${pad(i + 1)} · ${tc(x.duration)}`, key: f })}
         ${review ? `<figcaption>${btn("Redo", "redo", `data-scene="${i + 1}"`, "sm ghost")}</figcaption>` : ""}</figure>`;
     }).join("")}</div>`;
     (job.scene_errors || []).forEach(e => h += errLine(e));
@@ -432,7 +510,7 @@ function render(job) {
     h += `<div class="panel"><div class="panel-head"><h3>Clips</h3><span class="meta">${n} / ${s.scenes.length}</span></div>
       <div class="grid">${s.scenes.map((x, i) => {
       const f = `clip_${pad(i + 1)}.mp4`, v = job.clip_files[f];
-      return `<figure>${frame({ src: v && `/api/jobs/${jobId}/files/${f}?v=${v}`, kind: v ? "video" : job.status === "making_clips" ? "pending" : "", tag: `${pad(i + 1)} · ${tc(x.duration)}` })}
+      return `<figure>${frame({ src: v && `/api/jobs/${jobId}/files/${f}?v=${v}`, kind: v ? "video" : job.status === "making_clips" ? "pending" : "", tag: `${pad(i + 1)} · ${tc(x.duration)}`, key: f })}
         ${v ? `<figcaption><span class="meta">${pad(i + 1)} · ${tc(x.duration)}</span><a class="btn sm ghost" href="/api/jobs/${jobId}/files/${f}?download=true" aria-label="Download clip ${i + 1}">${icon("down")}</a></figcaption>` : ""}</figure>`;
     }).join("")}</div>`;
     (job.clip_errors || []).forEach(e => h += errLine(e));
@@ -446,7 +524,7 @@ function render(job) {
     h += `<div class="panel"><div class="panel-head"><h3>${job.mode === "create" ? "Images" : "Wallpapers"}</h3><span class="meta">${job.files.length} / ${job.wallpapers}</span></div><div class="grid">`;
     for (let i = 0; i < Math.max(job.wallpapers, job.files.length); i++) {
       const f = job.files[i], url = f && `/api/jobs/${jobId}/files/${f}`;
-      h += `<figure>${frame({ src: url, href: url, kind: making ? "pending" : "img", tag: pad(i + 1) })}
+      h += `<figure>${frame({ src: url, href: url, kind: making ? "pending" : "img", tag: pad(i + 1), key: `wallpaper_${pad(i + 1)}.png` })}
         ${f ? `<figcaption><span class="meta">${pad(i + 1)}</span><a class="btn sm ghost" href="${url}?download=true" aria-label="Download wallpaper ${i + 1}">${icon("down")}</a></figcaption>` : ""}</figure>`;
     }
     h += `</div>`;
@@ -455,12 +533,14 @@ function render(job) {
     h += `</div>`;
   }
 
-  if (job.mode === "create" && p?.make_video && (job.status === "making_clips" || job.clip_files && Object.keys(job.clip_files).length || job.clip_errors)) {
-    const n = Object.keys(job.clip_files).length;
-    h += `<div class="panel"><div class="panel-head"><h3>Video</h3><span class="meta">${n} / ${job.files.length} · ${tc(p.duration)} each</span></div><div class="grid">`;
-    job.files.forEach((_, i) => {
+  if (job.mode === "create" && p?.make_video) {
+    // Each clip starts as soon as its own image exists, so show every slot from the start
+    const n = Object.keys(job.clip_files).length, total = p.image_prompts.length;
+    const rendering = ["making_wallpapers", "making_clips"].includes(job.status);
+    h += `<div class="panel"><div class="panel-head"><h3>Video</h3><span class="meta">${n} / ${total} · ${tc(p.duration)} each</span></div><div class="grid">`;
+    p.image_prompts.forEach((_, i) => {
       const f = `clip_${pad(i + 1)}.mp4`, v = job.clip_files[f];
-      h += `<figure>${frame({ src: v && `/api/jobs/${jobId}/files/${f}?v=${v}`, kind: v ? "video" : job.status === "making_clips" ? "pending" : "", tag: `${pad(i + 1)} · ${tc(p.duration)}` })}
+      h += `<figure>${frame({ src: v && `/api/jobs/${jobId}/files/${f}?v=${v}`, kind: v ? "video" : rendering ? "pending" : "", tag: `${pad(i + 1)} · ${tc(p.duration)}`, key: f })}
         ${v ? `<figcaption><span class="meta">${pad(i + 1)} · ${tc(p.duration)}</span><a class="btn sm ghost" href="/api/jobs/${jobId}/files/${f}?download=true" aria-label="Download clip ${i + 1}">${icon("down")}</a></figcaption>` : ""}</figure>`;
     });
     h += `</div>`;
