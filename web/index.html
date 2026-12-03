@@ -12,6 +12,8 @@
   h1 { font-size:1.5rem; margin:0 0 4px; }
   .sub { color:var(--muted); margin:0 0 20px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  select { background:#0b0d11; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit; margin:4px 0 0; }
+  select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   textarea { width:100%; min-height:84px; resize:vertical; background:#0b0d11; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit; }
   textarea:focus-visible, button:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
@@ -38,11 +40,16 @@
 <body>
 <main>
   <h1>Content Studio</h1>
-  <p class="sub">Topic bolo ya likho — wallpapers ya short video. Jaise: <i>"chand pe daag kyun hote hain, 3 wallpaper bana"</i> ya <i>"... clip bana"</i></p>
+  <p class="sub">Photo ya Video chuno, phir topic bolo ya likho. Jaise: <i>"chand pe daag kyun hote hain, 3 photo"</i></p>
 
   <form class="card" id="form">
-    <label for="text" class="hint">Kya chahiye?</label>
-    <textarea id="text" maxlength="500" placeholder="samundar ka paani khaara kyun hota hai, 2 wallpaper bana"></textarea>
+    <label for="mode" class="hint">Kya banana hai?</label>
+    <select id="mode">
+      <option value="wallpaper">🖼 Photo (wallpaper)</option>
+      <option value="video">🎬 Video</option>
+    </select>
+    <label for="text" class="hint" style="display:block;margin-top:10px">Topic</label>
+    <textarea id="text" maxlength="500"></textarea>
     <div class="row">
       <button type="submit" id="send">Bhejo</button>
       <button type="button" id="mic" class="secondary" aria-pressed="false">🎤 Bolo</button>
@@ -81,7 +88,7 @@ $("#form").onsubmit = async e => {
   if (!text) return $("#text").focus();
   $("#send").disabled = true;
   try {
-    const { id } = await api("/api/jobs", { method: "POST", body: JSON.stringify({ text }) });
+    const { id } = await api("/api/jobs", { method: "POST", body: JSON.stringify({ text, mode: $("#mode").value }) });
     openJob(id);
   } catch (err) { $("#job").innerHTML = `<div class="card err">${esc(err.message)}</div>`; }
   finally { $("#send").disabled = false; }
@@ -104,7 +111,7 @@ async function poll() {
 
 function render(job) {
   const busy = BUSY.has(job.status);
-  const what = { wallpaper: `${job.wallpapers} wallpapers`, video: "video", both: `video + ${job.wallpapers} wallpapers` }[job.mode];
+  const what = { wallpaper: `${job.wallpapers} photos`, video: "video", both: `video + ${job.wallpapers} wallpapers` }[job.mode];
   let h = `<div class="card"><h2>${esc(job.script?.title || job.topic)}</h2>
     <div class="status">${busy ? '<span class="spin" aria-hidden="true"></span>' : ""}
     <span>${esc(STATUS[job.status] || job.status)} · ${esc(what)}</span></div>
@@ -211,6 +218,11 @@ async function sceneAct(action, scene = 0) {
   if ($("#note")) $("#note").value = "";
   clearTimeout(timer); poll();
 }
+
+// Placeholder follows the dropdown
+const PH = { wallpaper: "samundar ka paani khaara kyun hota hai, 3 photo (na likho to 2)", video: "insaan ko neend kyun aati hai" };
+$("#mode").onchange = () => $("#text").placeholder = PH[$("#mode").value];
+$("#mode").onchange();
 
 // Voice: record -> server transcribes -> text box (user checks, then sends)
 let rec = null;

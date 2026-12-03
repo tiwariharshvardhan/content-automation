@@ -15,4 +15,7 @@ assert p("/new chand pe daag, 50 wallpapers")[1:] == ("wallpaper", 10)      # ca
 assert p("/new@MyBot chand")[0] == "chand"
 assert p("/new")[0] == ""
 assert p("/new great wall of china kyun bani")[1:] == ("both", 2)
+assert p("/new chand pe daag, 3 photo bana")[2] == 3
+assert p("/new chand pe daag, teen photos")[2] == 3
+assert p("/new chand pe daag")[2] == 2
 print("ok")

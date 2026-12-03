@@ -17,6 +17,7 @@ MAX_AUDIO = 10 * 1024 * 1024
 
 class NewJob(BaseModel):
     text: str
+    mode: str  # "wallpaper" (Photo) or "video"
 
 
 class ScriptAction(BaseModel):
@@ -61,7 +62,7 @@ async def api_transcribe(audio: UploadFile):
 def api_create(body: NewJob):
     text = body.text.strip()[:500]
     try:
-        return {"id": jobs.create(text)}
+        return {"id": jobs.create(text, body.mode)}
     except jobs.Busy:
         raise HTTPException(429, "Server busy, thodi der baad try karo")
     except ValueError as e:

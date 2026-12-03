@@ -80,8 +80,13 @@ def _run_bg(job_id: str, fn, *args) -> None:
     threading.Thread(target=run, daemon=True).start()
 
 
-def create(text: str) -> str:
-    topic, mode, n = parse_request(text)
+def create(text: str, mode: str) -> str:
+    """mode comes from the page's Photo/Video dropdown: 'wallpaper' or 'video'. Text only gives topic + photo count."""
+    if mode not in ("wallpaper", "video"):
+        raise ValueError("Photo ya Video chuno")
+    topic, _, n = parse_request(text)
+    if mode == "video":
+        n = 0
     if not topic:
         raise ValueError("Topic batao")
     slug = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:40] or "job"

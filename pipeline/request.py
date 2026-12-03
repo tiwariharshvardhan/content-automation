@@ -13,6 +13,7 @@ NUM_WORDS = {"ek": 1, "one": 1, "do": 2, "two": 2, "teen": 3, "three": 3, "char"
              "paanch": 5, "panch": 5, "five": 5, "chhe": 6, "che": 6, "six": 6, "saat": 7, "seven": 7,
              "aath": 8, "eight": 8, "nau": 9, "nine": 9, "das": 10, "ten": 10}
 WALL = r"(?:wall\s*papers?|वॉलपेपर)"  # not bare "wall": topics like "great wall"
+COUNT_OF = r"(?:wall\s*papers?|photos?|pics?|images?|वॉलपेपर|फोटो|तस्वीर)"  # "3 photo", "teen wallpaper"
 VIDEO = r"\b(?:clips?|videos?|shorts?|reels?)\b|क्लिप|वीडियो"
 
 
@@ -26,9 +27,9 @@ def parse_request(text: str) -> tuple[str, str, int]:
 
     n = DEFAULT_WALLPAPERS
     nums = "|".join(NUM_WORDS)
-    m = (re.search(rf"(\d+)\s*{WALL}", low)                      # "3 wallpaper"
-         or re.search(rf"{WALL}\s*[=:]?\s*(\d+)", low)           # "wallpapers=6"
-         or re.search(rf"\b({nums})\s*{WALL}", low))             # "teen wallpaper"
+    m = (re.search(rf"(\d+)\s*{COUNT_OF}", low)                  # "3 wallpaper" / "3 photo"
+         or re.search(rf"{COUNT_OF}\s*[=:]?\s*(\d+)", low)       # "wallpapers=6"
+         or re.search(rf"\b({nums})\s*{COUNT_OF}", low))         # "teen photo"
     if m:
         g = m.group(1)
         n = int(g) if g.isdigit() else NUM_WORDS[g]
