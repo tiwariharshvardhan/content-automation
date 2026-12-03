@@ -60,12 +60,13 @@ const STATUS = {
   researching: "Research ho rahi hai…", writing: "Script / prompts likh rahe hain…",
   making_wallpapers: "Wallpapers ban rahe hain…", revising: "Script badal rahi hai…",
   script_review: "Script ready — review karo", making_scenes: "Scene images ban rahi hain… (2–4 min)",
-  scene_review: "Scene images ready — review karo", scenes_approved: "Scenes approved ✅ (Veo clips jald aayenge)",
+  scene_review: "Scene images ready — review karo", making_clips: "Veo clips ban rahe hain… (3–10 min)",
+  clips_done: "Clips ready ✅",
   rejected: "Rejected", done: "Ho gaya ✅", error: "Error",
 };
-const BUSY = new Set(["researching", "writing", "making_wallpapers", "revising", "making_scenes"]);
+const BUSY = new Set(["researching", "writing", "making_wallpapers", "revising", "making_scenes", "making_clips"]);
 let jobId = new URLSearchParams(location.hash.slice(1)).get("job");
-let timer = null;
+let timer = null, lastHtml = "";
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
@@ -126,7 +127,7 @@ function render(job) {
     h += `</div>`;
   }
 
-  if (s?.scenes && ["making_scenes", "scene_review", "scenes_approved"].includes(job.status)) {
+  if (s?.scenes && ["making_scenes", "scene_review"].includes(job.status)) {
     const making = job.status === "making_scenes";
     h += `<div class="card"><h2>🎞 Scene images · ${Object.keys(job.scene_files).length}/${s.scenes.length}</h2>
       <p class="hint">Har clip isi image se shuru hoga. Galat lage to us scene ka Redo karo.</p>`;
@@ -146,6 +147,23 @@ function render(job) {
     h += `</div>`;
   }
 
+  if (s?.scenes && ["making_clips", "clips_done"].includes(job.status)) {
+    const n = Object.keys(job.clip_files).length;
+    h += `<div class="card"><h2>🎬 Clips · ${n}/${s.scenes.length}</h2>`;
+    if (job.status === "making_clips") h += `<div class="status"><span class="spin" aria-hidden="true"></span><span>Veo clips bana raha hai, ek-ek karke yahan aayenge…</span></div>`;
+    h += `<div class="grid">${s.scenes.map((x, i) => {
+      const f = `clip_${String(i + 1).padStart(2, "0")}.mp4`, v = job.clip_files[f];
+      return `<figure>${v ? `<video src="/api/jobs/${jobId}/files/${f}?v=${v}" controls playsinline preload="metadata" style="width:100%;aspect-ratio:9/16;border-radius:8px;background:#000"></video>`
+        : `<div class="hint" style="aspect-ratio:9/16;display:grid;place-items:center;border:1px dashed var(--line);border-radius:8px">Clip ${i + 1}</div>`}
+        <figcaption><b>Clip ${i + 1}</b> · ${x.duration}s
+        ${v ? `<br><a class="btn secondary" href="/api/jobs/${jobId}/files/${f}?download=true">⬇ Download</a>` : ""}</figcaption></figure>`;
+    }).join("")}</div>`;
+    (job.clip_errors || []).forEach(e => h += `<p class="err hint">⚠️ ${esc(e)}</p>`);
+    if (job.status === "clips_done" && n < s.scenes.length)
+      h += `<div class="row"><button data-cact="retry">🔁 Missing clips dobara banao</button></div>`;
+    h += `</div>`;
+  }
+
   if (job.mode !== "video") {
     const making = job.status === "making_wallpapers" || job.wallpaper_status === "making";
     h += `<div class="card"><h2>🖼 Wallpapers · ${job.files.length}/${job.wallpapers}</h2>`;
@@ -159,6 +177,8 @@ function render(job) {
     (job.wallpaper_errors || []).forEach(e => h += `<p class="err hint">⚠️ ${esc(e)}</p>`);
     h += `</div>`;
   }
+  if (h === lastHtml) return;  // nothing changed: don't rebuild (would restart playing videos)
+  lastHtml = h;
   // keep typed text across polls
   const kept = ["#fb", "#note"].map(sel => [sel, $(sel)?.value, document.activeElement === $(sel)]);
   $("#job").innerHTML = h;
@@ -166,6 +186,12 @@ function render(job) {
   document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act(b.dataset.act));
   document.querySelectorAll("[data-sact]").forEach(b => b.onclick = () => sceneAct("approve"));
   document.querySelectorAll("[data-scene]").forEach(b => b.onclick = () => sceneAct("redo", +b.dataset.scene));
+  document.querySelectorAll("[data-cact]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { await api(`/api/jobs/${jobId}/clips`, { method: "POST", body: JSON.stringify({ action: "retry" }) }); }
+    catch (err) { alert(err.message); }
+    clearTimeout(timer); poll();
+  });
 }
 
 async function act(action) {

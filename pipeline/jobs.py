@@ -4,7 +4,7 @@ Status flow:
   wallpaper: researching -> writing -> making_wallpapers -> done
   video/both: researching -> writing -> script_review -> (edit: revising -> script_review)
               -> making_scenes -> scene_review -> (redo N: making_scenes -> scene_review)
-              -> scenes_approved (Veo clips come in the next milestone) | rejected
+              -> making_clips -> clips_done (retry missing: making_clips -> clips_done) | rejected
   any step can end in: error
 """
 import json
@@ -17,12 +17,15 @@ import time
 from pathlib import Path
 
 from .images import generate_scenes, generate_wallpapers
+from .video import clip_path, generate_clips
 from .request import parse_request
 from .research import research
 from .script import write_script
 
 OUTPUT = Path(os.environ.get("OUTPUT_DIR", "output"))
 MAX_ACTIVE = 3  # public demo link: cap parallel background jobs
+MAX_VIDEOS_PER_DAY = 5  # Veo Standard is ~$13-19 per short; site-wide cap for the public link
+USAGE = OUTPUT / "_usage.json"
 JOB_ID = re.compile(r"^\d{8}-\d{6}-[a-z0-9-]{1,40}-[0-9a-f]{4}$")
 
 _lock = threading.Lock()
@@ -164,7 +167,7 @@ def scenes_action(job_id: str, action: str, scene: int = 0, note: str = "") -> N
         missing = [i + 1 for i in range(n) if not (job_dir(job_id) / "scenes" / f"scene_{i + 1:02d}.png").exists()]
         if missing:
             raise ValueError(f"Scene {missing} ki image nahi bani — pehle Redo karo")
-        update(job_id, status="scenes_approved")
+        _start_clips(job_id, None)
     elif action == "redo":
         if not 1 <= scene <= n:
             raise ValueError(f"Scene 1-{n} mein se chuno")
@@ -176,3 +179,44 @@ def scenes_action(job_id: str, action: str, scene: int = 0, note: str = "") -> N
             raise
     else:
         raise ValueError("action: approve / redo")
+
+
+def _take_video_slot() -> None:
+    """One Veo job at a time, MAX_VIDEOS_PER_DAY per (UTC) day. Caller holds _lock."""
+    if any(load(j)["status"] == "making_clips" for j in _active):
+        raise ValueError("Ek video pehle se ban raha hai — uske baad try karo")
+    today = time.strftime("%Y-%m-%d")
+    usage = json.loads(USAGE.read_text()) if USAGE.exists() else {}
+    if usage.get("date") != today:
+        usage = {"date": today, "videos": 0}
+    if usage["videos"] >= MAX_VIDEOS_PER_DAY:
+        raise ValueError(f"Aaj ki video limit ({MAX_VIDEOS_PER_DAY}) poori ho gayi — kal try karo")
+    usage["videos"] += 1
+    USAGE.write_text(json.dumps(usage))
+
+
+def _start_clips(job_id: str, only: list[int] | None) -> None:
+    with _lock:
+        if only is None:  # a retry of failed clips doesn't use up another daily slot
+            _take_video_slot()
+    update(job_id, status="making_clips")
+    try:
+        _run_bg(job_id, _clips, only)
+    except Busy:
+        update(job_id, status="scene_review" if only is None else "clips_done")
+        raise
+
+
+def _clips(job_id: str, only: list[int] | None) -> None:
+    errors = generate_clips(job_dir(job_id), load(job_id)["script"], only)
+    update(job_id, status="clips_done", clip_errors=errors)
+
+
+def clips_action(job_id: str, action: str) -> None:
+    job = load(job_id)
+    if job["status"] != "clips_done" or action != "retry":
+        raise ValueError("Sirf bane hue job mein missing clips retry ho sakte hain")
+    missing = [i for i in range(len(job["script"]["scenes"])) if not clip_path(job_dir(job_id), i).exists()]
+    if not missing:
+        raise ValueError("Saare clips ban chuke hain")
+    _start_clips(job_id, missing)

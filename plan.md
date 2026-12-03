@@ -96,7 +96,8 @@ Cloud Run service (FastAPI, Python) — ek hi container: website + API + backgro
    Band karna: `gcloud run services delete content-automation --region us-central1`
 5. ✅ **Video: script review** card (Approve / Edit / Reject).
 6. ✅ **Scene images + review** — script approve → har clip ki 1K keyframe. Scene 1 pehle banti hai, baaki uske reference se (same character/style). Approve, ya kisi scene ka Redo (optional note ke saath). Live pe test kiya.
-7. **Veo clips** — chunker se batches (Veo quota dekh ke), progress, retry.
+7. ✅ **Veo clips** — scenes approve → Veo 3.1 Standard image-to-video (scene image se shuru), Hindi narration prompt mein, 2 clips parallel, 429 pe backoff. Clips ek-ek karke page pe aate hain (player + download). Fail hue clips ka "dobara banao" button.
+   Limits: ek time pe 1 video, poori site pe 5 videos/din (`output/_usage.json`). Ek 6-sec clip ~1 min mein bana; Hindi line poori, koi on-screen text nahi.
 8. **Assemble** — ffmpeg join + Hindi captions → final.mp4, player + downloads.
 9. Baad mein: wallpaper slideshow, login, auto-upload.
 

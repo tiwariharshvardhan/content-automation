@@ -31,8 +31,8 @@ class SceneAction(BaseModel):
 
 
 def _file(d: Path, name: str) -> Path:
-    # Only our own generated names: wallpaper_NN.png / scene_NN.png
-    folder = {"wallpaper": "wallpapers", "scene": "scenes"}.get(name.split("_")[0])
+    # Only our own generated names: wallpaper_NN.png / scene_NN.png / clip_NN.mp4
+    folder = {"wallpaper": "wallpapers", "scene": "scenes", "clip": "clips"}.get(name.split("_")[0])
     f = d / folder / name if folder else None
     if not f or "/" in name or ".." in name or not f.is_file():
         raise HTTPException(404, "File nahi mili")
@@ -80,6 +80,7 @@ def api_get(job_id: str):
     job["files"] = sorted(p.name for p in (d / "wallpapers").glob("*.png"))
     # ?v=mtime so a redone scene image isn't served from browser cache
     job["scene_files"] = {p.name: int(p.stat().st_mtime) for p in sorted((d / "scenes").glob("*.png"))}
+    job["clip_files"] = {p.name: int(p.stat().st_mtime) for p in sorted((d / "clips").glob("*.mp4"))}
     return job
 
 
@@ -100,6 +101,18 @@ def api_scenes(job_id: str, body: SceneAction):
     _dir(job_id)
     try:
         jobs.scenes_action(job_id, body.action, body.scene, body.note[:500])
+    except jobs.Busy:
+        raise HTTPException(429, "Server busy, thodi der baad try karo")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{job_id}/clips")
+def api_clips(job_id: str, body: SceneAction):
+    _dir(job_id)
+    try:
+        jobs.clips_action(job_id, body.action)
     except jobs.Busy:
         raise HTTPException(429, "Server busy, thodi der baad try karo")
     except ValueError as e:

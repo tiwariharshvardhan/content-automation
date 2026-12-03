@@ -1,5 +1,6 @@
 # Per-call / per-batch limits live here so a model change only touches one number.
-IMAGES_PER_BATCH = 4    # wallpapers generated in parallel at a time
+IMAGES_PER_BATCH = 4    # images generated in parallel at a time
+VEO_PER_BATCH = 2       # Veo clips in parallel (quota is tight; 429s are retried)
 
 
 def chunk(items: list, size: int) -> list[list]:
