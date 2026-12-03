@@ -55,7 +55,9 @@ def generate_wallpapers(job_dir: Path, prompts: list[str]) -> tuple[list[Path], 
 
 def scene_prompt(script: dict, i: int) -> str:
     sc = script["scenes"][i]
-    return f"Vertical 9:16 film still, no text. Style: {script['style']}. Characters: {script['characters'] or 'none'}. Scene: {sc['visual_prompt']}"
+    return ("Vertical 9:16 film still. Absolutely no text anywhere: no letters, words, numbers, labels, "
+            "signs, clocks, UI, buttons or logos. "
+            f"Style: {script['style']}. Characters: {script['characters'] or 'none'}. Scene: {sc['visual_prompt']}")
 
 
 def scene_path(job_dir: Path, i: int) -> Path:

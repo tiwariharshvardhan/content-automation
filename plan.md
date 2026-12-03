@@ -129,7 +129,8 @@ Uske baad APIs enable (Cloud Run, Cloud Build, Artifact Registry, Storage), buck
 | Hindi audio | Veo Hindi line saaf bolta hai |
 | Style | Style na do to Veo cartoon banata hai — script mein style field hai |
 | Quota | Image model 4 parallel pe 429 deta hai; backoff se sab bante hain, 4 wallpapers ~4 min. Veo quota abhi test nahi |
-| Narration | 8 sec mein 20–23 words — fit hoga ya nahi, step 7 mein dekhna |
+| Narration | Live 4-clip test: 8 sec mein 23–24 words bhi poore bole gaye — chhota karne ki zaroorat nahi |
+| On-screen text | Scene images mein text (clock, labels, SUBSCRIBE) aata tha aur Veo use animate karta tha. Script + image prompt mein sakht "no text" rule ke baad test mein 4/4 images clean |
 
 ## Sources
 

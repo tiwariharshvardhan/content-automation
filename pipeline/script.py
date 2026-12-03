@@ -9,7 +9,7 @@ MAX_SECONDS = 32  # 4 clips x 8 sec
 
 
 class Scene(BaseModel):
-    visual_prompt: str = Field(description="English prompt for Veo: subject, action, camera, lighting. Must repeat the style and character descriptions.")
+    visual_prompt: str = Field(description="English prompt for Veo: subject, action, camera, lighting. Must repeat the style and character descriptions. Purely visual: never describe text, words, labels, numbers, clocks, signs, screens with writing, buttons or UI.")
     duration: int = Field(description="Clip length in seconds: 4, 6 or 8 only")  # Gemini schema rejects int enums
     narration: str = Field(description="Hindi/Hinglish line spoken in this clip, in Devanagari. Must fit in the duration (about 2.5 words per second).")
     caption: str = Field(description="Short on-screen caption, Hinglish in Roman script")
@@ -57,6 +57,10 @@ Rules:
 - Only use facts from the research notes.
 - Narration in natural spoken Hindi (Devanagari), short enough for the clip.
 - Same style and characters in every visual_prompt so clips look like one video.
+- visual_prompt is purely visual. NO text of any kind in the scene: no words, labels, numbers,
+  digital clocks, warning signs, charts, screens with writing, subscribe buttons or logos.
+  Show ideas through objects, action and light instead (e.g. a glowing brain, not the word "Adenosine").
+  A "subscribe" call-to-action goes only in narration, never in the visual.
 - Exactly {n_wall} wallpaper_prompts: stunning, text-free, related to the topic.
 {feedback}"""
 
