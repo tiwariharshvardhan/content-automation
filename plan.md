@@ -17,6 +17,12 @@ Telegram bot hata diya. Sab kuch browser + GCP pe, ek public live link ke saath 
 | Content | Facts / story "aisa kyun hota hai", Hindi / Hinglish |
 | Chunking | Script ko 4–8 sec scenes mein todna (max 32 sec). Clip generation quota ke hisaab se batches mein |
 
+## Photo / Video choice
+
+Page pe dropdown: **🖼 Photo (wallpaper)** ya **🎬 Video** — mode sirf dropdown se aata hai, text se andaza nahi.
+- Photo: text se count padha jaata hai ("3 photo", "teen wallpaper", "photos=4"), na likho to **2**, max 10. Seedha ban ke dikhte hain, koi review nahi.
+- Video: script review → scene images review → Veo clips. Text mein photo count likha ho to bhi ignore.
+
 ## User flow (browser)
 
 ```
