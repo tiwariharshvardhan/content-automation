@@ -1,4 +1,4 @@
-"""Telegram bot: /new <topic> [wallpapers=N] -> script review (Approve / Edit / Reject).
+"""Telegram bot: /new <topic + what you want> -> review (Approve / Edit / Reject) -> generate.
 
 Run: .venv/bin/python bot.py
 """
@@ -6,7 +6,6 @@ import asyncio
 import html
 import logging
 import os
-import re
 from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaDocument, Update
@@ -14,38 +13,39 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 
 from pipeline.chunker import TELEGRAM_ALBUM_MAX, chunk
 from pipeline.images import generate_wallpapers
+from pipeline.request import parse_request
 from pipeline.script import load_job, new_job, save_job, write_script
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # its URLs contain the bot token
 
 OUTPUT = Path("output")
+HELP = ("Bhej: /new <topic> + kya chahiye\n"
+        "• /new chand pe daag kyun → video + 2 wallpapers\n"
+        "• /new chand pe daag kyun, 3 wallpaper bana → sirf 3 wallpapers\n"
+        "• /new chand pe daag kyun, clip bana → sirf video")
 ALLOWED = os.environ.get("TELEGRAM_ALLOWED_CHAT_ID", "").strip()
-
-
-def parse_new(text: str) -> tuple[str, int]:
-    """'/new topic words wallpapers=6' -> ('topic words', 6). Default 4 wallpapers."""
-    topic = re.sub(r"^/new(@\w+)?\s*", "", text.strip())
-    n = 4
-    m = re.search(r"\s*\bwallpapers?\s*=\s*(\d+)\s*$", topic)
-    if m:
-        n, topic = int(m.group(1)), topic[: m.start()]
-    return topic.strip(), n
 
 
 def format_script(job: dict) -> str:
     s = job["script"]
+    e = lambda t: html.escape(t, quote=False)  # noqa: E731
+    if "scenes" not in s:  # wallpaper-only
+        lines = [f"<b>{e(s['title'])}</b>  (sirf wallpapers)", f"<i>Style:</i> {e(s['style'])}"]
+        lines += [f"\n🖼 #{i}: {e(p)}" for i, p in enumerate(s["wallpaper_prompts"], 1)]
+        return "\n".join(lines)[:4000]
     total = sum(sc["duration"] for sc in s["scenes"])
     lines = [
-        f"<b>{html.escape(s['title'], quote=False)}</b>  ({total} sec, {len(s['scenes'])} scenes)",
-        f"<i>Hook:</i> {html.escape(s['hook'], quote=False)}",
-        f"<i>Style:</i> {html.escape(s['style'], quote=False)}",
+        f"<b>{e(s['title'])}</b>  ({total} sec, {len(s['scenes'])} scenes)",
+        f"<i>Hook:</i> {e(s['hook'])}",
+        f"<i>Style:</i> {e(s['style'])}",
     ]
     if s["characters"]:
         lines.append(f"<i>Character:</i> {html.escape(s['characters'], quote=False)}")
     for i, sc in enumerate(s["scenes"], 1):
         lines.append(f"\n<b>#{i} · {sc['duration']}s</b>\n🗣 {html.escape(sc['narration'], quote=False)}\n💬 {html.escape(sc['caption'], quote=False)}")
-    lines.append(f"\n🖼 {len(s['wallpaper_prompts'])} wallpapers")
+    if s["wallpaper_prompts"]:
+        lines.append(f"\n🖼 + {len(s['wallpaper_prompts'])} wallpapers")
     return "\n".join(lines)[:4000]  # Telegram limit is 4096
 
 
@@ -70,19 +70,20 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not ALLOWED:
         await update.message.reply_text(f"Tera chat ID: {update.effective_chat.id}\n.env mein TELEGRAM_ALLOWED_CHAT_ID set karke bot restart kar.")
     elif allowed(update):
-        await update.message.reply_text("Ready. Bhej: /new <topic> wallpapers=6")
+        await update.message.reply_text(HELP)
 
 
 async def new(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not allowed(update):
         return
-    topic, n = parse_new(update.message.text)
+    topic, mode, n = parse_request(update.message.text)
     if not topic:
-        await update.message.reply_text("Topic do: /new <topic> wallpapers=6")
+        await update.message.reply_text(HELP)
         return
-    await update.message.reply_text(f"🔎 Research + script: {topic} ({n} wallpapers)… 1-2 min")
+    what = {"wallpaper": f"sirf {n} wallpapers", "video": "sirf video", "both": f"video + {n} wallpapers"}[mode]
+    await update.message.reply_text(f"🔎 Research: {topic}\n→ {what}… 1-2 min")
     try:
-        job_dir = await asyncio.to_thread(new_job, topic, n)
+        job_dir = await asyncio.to_thread(new_job, topic, n, mode)
     except Exception as e:
         logging.exception("new_job failed")
         await update.message.reply_text(f"❌ Fail: {e}"[:1000])
@@ -110,7 +111,10 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         job["status"] = "approved"
         save_job(job_dir, job)
         await q.message.reply_text("✅ Approved.")
-        await make_wallpapers(update, job_dir)
+        if job["script"]["wallpaper_prompts"]:
+            await make_wallpapers(update, job_dir)
+        if job.get("mode", "both") != "wallpaper":
+            await q.message.reply_text("🎬 Video (scene images + Veo clips) abhi bana nahi — agle milestones mein judega.")
     elif action == "reject":
         job["status"] = "rejected"
         save_job(job_dir, job)
@@ -152,14 +156,15 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     job_id = context.chat_data.pop("editing", None)
     if not job_id:
-        await update.message.reply_text("Naya topic? /new <topic> wallpapers=6")
+        await update.message.reply_text(HELP)
         return
     job_dir = OUTPUT / job_id
     job = load_job(job_dir)
     await update.message.reply_text("✏️ Script revise ho rahi hai…")
     try:
         job["script"] = await asyncio.to_thread(
-            write_script, job["topic"], job["research"]["notes"], job["wallpapers"], job["script"], update.message.text)
+            write_script, job["topic"], job["research"]["notes"], job["wallpapers"],
+            mode=job.get("mode", "both"), previous=job["script"], feedback=update.message.text)
     except Exception as e:
         logging.exception("revise failed")
         context.chat_data["editing"] = job_id  # let them retry

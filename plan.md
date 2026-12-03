@@ -107,6 +107,14 @@ Approve → wallpapers (2K = 1536×2752, 9:16) → Telegram pe documents album (
 Chunker: 4 parallel at a time, Telegram album max 10.
 Dhyan: image model 4 parallel calls pe **429 RESOURCE_EXHAUSTED** deta hai (shared quota). Backoff retry (15s→30s→60s→120s) se sab ban jaate hain, par 4 wallpapers ~4 min lete hain. 4K bhi chalta hai (3072×5504, ~16 MB).
 
+## Request modes (2026-12-03)
+
+`/new` free text padhta hai (`pipeline/request.py`):
+- Sirf topic → video + **2 wallpapers** (default)
+- "3 wallpaper bana" / "teen wallpaper" / "wallpapers=3" → **sirf wallpapers**, utne hi (max 10)
+- "clip / video / short / reel bana" → **sirf video**, koi wallpaper nahi
+- Dono bole ("video aur 4 wallpaper") → video + 4 wallpapers
+
 ## Tech stack
 
 - Python 3.12, `google-genai` SDK (Vertex mode, service account)
