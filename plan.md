@@ -81,6 +81,20 @@ Video ke liye: har scene = ek Veo task, scenes order mein chalenge (sequence zar
 30 sec short = 4 clips × 8 sec = 32 sec → **~$13–19 per short**, retries alag. Isliye scene images review (step 5) zaroori hai — galat clip ka paisa bachta hai.
 Research + script + images = cents mein.
 
+## Milestone 1 results (2026-12-03) ✅
+
+| Check | Result |
+|---|---|
+| Auth | Service account (`lokal-bot`) kaam kar raha hai |
+| Text + Google Search | `gemini-3-flash-preview` (location `global`). `gemini-3-flash` GA abhi nahi |
+| Image | `gemini-3.1-flash-image` — 9:16 default **768×1376** (wallpaper ke liye kam, higher size option check karna) |
+| Veo | `veo-3.1-generate-001` (location `us-central1`) — 4 sec, **720×1280**, audio track ke saath |
+| Veo output | Bytes seedha response mein aaye — **GCS bucket ki zaroorat nahi** |
+| Hindi audio | Veo ne "आसमान नीला क्यों होता है?" saaf bola (Gemini se transcribe karke verify) |
+| Style | Prompt mein style na do to Veo 3D cartoon bana deta hai — script mein style field chahiye |
+
+Abhi verify nahi: per-call limits (multiple images/videos ek call mein), 1080p, real cost (billing report se dekhna).
+
 ## Tech stack
 
 - Python 3.12, `google-genai` SDK (Vertex mode, service account)
