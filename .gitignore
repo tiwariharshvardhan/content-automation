@@ -1,0 +1,7 @@
+.env
+*.json.key
+service-account*.json
+__pycache__/
+.venv/
+output/
+.DS_Store
