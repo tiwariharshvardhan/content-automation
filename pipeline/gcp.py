@@ -1,5 +1,6 @@
 import logging
 import os
+import random
 import threading
 import time
 from functools import cache
@@ -20,7 +21,7 @@ VIDEO_MODEL = "gemini-omni-1.2-flash"
 _lock = threading.Lock()
 
 
-def generate_text(tries: int = 5, **kwargs):
+def generate_text(tries: int = 6, **kwargs):
     """models.generate_content on the text model with a long backoff on 429 (shared project quota)."""
     for attempt in range(1, tries + 1):
         try:
@@ -28,8 +29,8 @@ def generate_text(tries: int = 5, **kwargs):
         except Exception as e:
             if "429" not in str(e) or attempt == tries:
                 raise
-            wait = 15 * 2 ** (attempt - 1)  # 15, 30, 60, 120 s
-            logging.warning("text model 429, retry %d in %ds", attempt, wait)
+            wait = min(30, 5 * 2 ** (attempt - 1)) + random.uniform(0, 3)  # 5, 10, 20, 30, 30 s
+            logging.warning("text model 429, retry %d in %.0fs", attempt, wait)
             time.sleep(wait)
 
 

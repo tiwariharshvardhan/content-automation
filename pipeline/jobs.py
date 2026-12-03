@@ -17,9 +17,11 @@ import threading
 import time
 from pathlib import Path
 
+from concurrent.futures import ThreadPoolExecutor
+
 from .create import improve
-from .images import generate_scenes, generate_wallpapers
-from .video import animate_images, clip_path, generate_clips
+from .images import generate_image, generate_scenes, generate_wallpapers
+from .video import animate, clip_path, generate_clips
 from .request import parse_request
 from .research import research
 from .script import write_script
@@ -58,9 +60,52 @@ def _save(d: Path, job: dict) -> None:
 def update(job_id: str, **fields) -> dict:
     with _lock:  # background thread and API requests both write the same file
         job = load(job_id)
+        if "status" in fields and fields["status"] != job.get("status"):
+            fields["stage_at"] = time.time()  # the page estimates progress from this
         job.update(fields)
         _save(job_dir(job_id), job)
         return job
+
+
+# Where a job goes if the server restarted while its background thread was running
+_RESUME = {
+    "making_scenes": ("scene_review", "Server restarted while frames were rendering. Redo any missing frame."),
+    "making_clips": ("clips_done", "Server restarted while clips were rendering. Retry the missing clips."),
+}
+
+
+def recover_interrupted() -> list[str]:
+    """Run once at startup: no job thread survives a restart, so nothing can still be 'making'."""
+    fixed = []
+    if not OUTPUT.exists():
+        return fixed
+    for f in OUTPUT.glob("*/job.json"):
+        try:
+            job = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        st = job.get("status")
+        if st not in ("improving", "researching", "writing", "revising", "making_wallpapers",
+                      "making_scenes", "making_clips"):
+            continue
+        new, msg = _RESUME.get(st, ("error", "Server restarted while this job was running. Please start it again."))
+        job.update(status=new, stage_at=time.time())
+        job.pop("redoing", None)
+        if new == "error":
+            job["error"] = msg
+        else:
+            job["notice"] = msg
+        _save(f.parent, job)
+        fixed.append(f.parent.name)
+    return fixed
+
+
+def mark_start(job_id: str, name: str) -> None:
+    """Remember when one image/clip actually started rendering (for the progress estimate)."""
+    with _lock:
+        job = load(job_id)
+        job.setdefault("item_starts", {})[name] = time.time()
+        _save(job_dir(job_id), job)
 
 
 def _run_bg(job_id: str, fn, *args) -> None:
@@ -99,7 +144,7 @@ def create(text: str, mode: str) -> str:
     d = OUTPUT / job_id
     d.mkdir(parents=True)
     _save(d, {"request": text, "topic": topic, "mode": mode, "wallpapers": n,
-              "status": "improving" if mode == "create" else "researching"})
+              "status": "improving" if mode == "create" else "researching", "stage_at": time.time()})
     try:
         _run_bg(job_id, _create if mode == "create" else _start)
     except Busy:
@@ -109,28 +154,59 @@ def create(text: str, mode: str) -> str:
 
 
 def _create(job_id: str) -> None:
+    """Each image goes straight on to its video as soon as it exists: no waiting for the whole set."""
     job = load(job_id)
     plan = improve(job["topic"])
-    update(job_id, plan=plan, wallpapers=len(plan["image_prompts"]), status="making_wallpapers")
-    _wallpapers(job_id, plan["image_prompts"])
-    if not plan["make_video"]:
-        update(job_id, status="done")
-        return
+    n = len(plan["image_prompts"])
+    video, clip_errors = plan["make_video"], []
+    if video:
+        with _lock:
+            try:
+                _take_video_slot()
+            except ValueError as e:
+                video, clip_errors = False, [str(e)]
+    update(job_id, plan=plan, wallpapers=n, status="making_wallpapers", wallpaper_status="making",
+           clip_errors=clip_errors)
+
     d = job_dir(job_id)
-    images = [d / "wallpapers" / f"wallpaper_{i:02d}.png" for i in range(1, len(plan["image_prompts"]) + 1)]
-    pairs = [(img, p) for img, p in zip(images, plan["motion_prompts"]) if img.exists()]
-    if not pairs:
+    (d / "wallpapers").mkdir(exist_ok=True)
+    progress = threading.Lock()
+    images_left = [n]
+    image_errors: list[str] = []
+
+    def image_finished(err: str | None) -> None:
+        with progress:
+            if err:
+                image_errors.append(err)
+            images_left[0] -= 1
+            if images_left[0] == 0:  # last image done: only clips can still be running
+                update(job_id, wallpaper_status="done", wallpaper_errors=image_errors,
+                       **({"status": "making_clips"} if video else {}))
+
+    def one(i: int) -> None:
+        img = d / "wallpapers" / f"wallpaper_{i + 1:02d}.png"
+        try:
+            generate_image(plan["image_prompts"][i], img, size="2K", on_start=lambda: mark_start(job_id, img.name))
+        except Exception as e:
+            image_finished(f"{img.name}: {e}"[:200])
+            return
+        image_finished(None)
+        if not video:
+            return
+        try:
+            clip = clip_path(d, i)
+            animate(img.read_bytes(), plan["motion_prompts"][i] + " No subtitles, no on-screen text, no watermark.",
+                    plan["duration"], clip, on_start=lambda: mark_start(job_id, clip.name))
+        except Exception as e:
+            with progress:
+                clip_errors.append(f"clip_{i + 1:02d}: {e}"[:300])
+
+    with ThreadPoolExecutor(n) as pool:
+        list(pool.map(one, range(n)))
+    if video and len(image_errors) == n:
         update(job_id, status="error", error="No images were made, so there is nothing to animate")
         return
-    with _lock:
-        try:
-            _take_video_slot()
-        except ValueError as e:
-            update(job_id, status="done", clip_errors=[str(e)])
-            return
-    update(job_id, status="making_clips")
-    errors = animate_images(d, [img for img, _ in pairs], [p for _, p in pairs], plan["duration"])
-    update(job_id, status="done", clip_errors=errors)
+    update(job_id, status="done", clip_errors=clip_errors)
 
 
 def _start(job_id: str) -> None:
@@ -207,7 +283,7 @@ def scenes_action(job_id: str, action: str, scene: int = 0, note: str = "") -> N
     elif action == "redo":
         if not 1 <= scene <= n:
             raise ValueError(f"Pick a scene from 1 to {n}")
-        update(job_id, status="making_scenes", redoing=scene)
+        update(job_id, status="making_scenes", redoing=scene, notice=None)
         try:
             _run_bg(job_id, _scenes, scene - 1, note.strip())
         except Busy:
@@ -235,7 +311,7 @@ def _start_clips(job_id: str, only: list[int] | None) -> None:
     with _lock:
         if only is None:  # a retry of failed clips doesn't use up another daily slot
             _take_video_slot()
-    update(job_id, status="making_clips")
+    update(job_id, status="making_clips", notice=None)
     try:
         _run_bg(job_id, _clips, only)
     except Busy:
