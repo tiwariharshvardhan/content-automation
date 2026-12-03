@@ -1,105 +1,118 @@
 # Content Automation — Plan
 
-Topic do → pipeline research kare → script/prompts bane → Telegram pe review → approve hote hi wallpapers + videos generate hon.
+Topic do → pipeline research kare → script bane → Telegram pe review → scene images approve → Veo clips → final short + wallpapers Telegram pe.
 
-## Decisions so far
+## Decisions
 
 | Cheez | Decision |
 |---|---|
 | Output | Wallpapers, wallpaper slideshow videos, Shorts/Reels (9:16) |
-| Video style | Pura Veo AI video: chhote clips (4–8 sec) sequence mein generate, phir jod ke 15–30 sec short |
-| Review | Telegram bot (Approve / Edit / Reject buttons) |
-| Language | Hindi / Hinglish (baad mein iterate) |
-| Credits | Google Cloud Vertex AI |
+| Content type | Facts / story explainers — "aisa kyun hota hai", "waisa kyun hota hai" |
+| Language | Hindi / Hinglish |
+| Video style | Pura Veo AI video: 4–8 sec clips sequence mein, jod ke 15–30 sec short |
+| Veo tier | **Standard** (default) |
+| Audio | Veo ka apna native audio (ambient + dialogue). Alag TTS/music abhi nahi |
+| Review | Naya, alag Telegram bot. 2 review steps: script, phir scene images |
+| Wallpaper count | Command mein bataoge (e.g. 6). Task chunker batches mein todega |
+| Delivery | Sirf Telegram pe bhejna. Auto-upload abhi nahi |
+| Auth | Service account JSON + GCP project ID + region (`.env` mein) |
+| Run | Mac pe local |
 
 ## Flow
 
 ```
-/new <topic>  (Telegram)
+/new <topic> [wallpapers=6]        (Telegram)
    │
-1. Research      Gemini + Google Search grounding → facts, angles, trending hooks
+1. Research      Gemini + Google Search grounding → facts, "kyun hota hai" angles, hook
    │
-2. Script        Gemini → JSON: title, hook, scenes[] (har scene: visual prompt,
-   │             duration, Hindi voice/dialogue line, caption), wallpaper prompts[]
+2. Script        Gemini → JSON: title, hook, scenes[] (visual prompt, duration 4/6/8s,
+   │             Hindi dialogue/narration line jo Veo bolega, caption), wallpaper prompts[]
    │
-3. Review ◄──┐   Telegram pe script + scene list. Buttons: ✅ Approve  ✏️ Edit  ❌ Reject
-   │         └── Edit = feedback text bhejo → Gemini script revise kare → wapas review
+3. Review #1 ◄─┐ Telegram: script + scenes. ✅ Approve  ✏️ Edit  ❌ Reject
+   │           └─ Edit = feedback bhejo → Gemini revise → wapas review
    │
-4. Keyframes     Har scene ki ek reference image (Gemini image model) — characters/style
-   │             har clip mein same rahe, isliye pehle images. (Optional: ye bhi review pe bhejo)
+4. Keyframes     Har scene ki ek image (Gemini image model), same style/characters
    │
-5. Clips         Veo image-to-video, scene by scene, sequence mein. Fail ho to retry.
+5. Review #2 ◄─┐ Telegram: scene images album. ✅ Approve  🔁 Redo scene N  ❌ Reject
+   │           └─ Redo = sirf woh scene ki image dobara
    │
-6. Assemble      ffmpeg: clips jodo + transitions + Hindi captions (+ voiceover/music agar chahiye)
+6. Clips         Task chunker → Veo Standard image-to-video, scene by scene, sequence mein.
+   │             Har clip ka audio Veo khud banayega. Fail → retry (max 2).
    │
-7. Deliver       Final video + wallpapers Telegram pe bhejo (+ output/ folder / GCS)
+7. Assemble      ffmpeg: clips jodo + Hindi captions burn-in
+   │
+8. Deliver       Final short + wallpapers Telegram pe
 ```
 
-Wallpapers: step 2 ke prompts se seedha Gemini image model → phone (9:16) / desktop (16:9) sizes → Telegram pe bhejo. Slideshow = wallpapers + zoom/pan + music, ffmpeg se (koi Veo cost nahi).
+Wallpapers (step 2 ke prompts se) approve ke baad parallel ban sakte hain — Veo se independent. Slideshow = wallpapers + zoom/pan, ffmpeg se.
 
-## Kya-kya chahiye (research)
+## Task chunker
 
-| Kaam | Google Cloud service | Note |
-|---|---|---|
-| Research | Gemini (latest Flash/Pro) + Grounding with Google Search | ~5,000 grounded queries/month free, phir ~$14 / 1,000 |
-| Script | Gemini | Structured JSON output |
-| Images / wallpapers | Gemini image model (e.g. `gemini-3.1-flash-image`) | Imagen 3/4 Vertex pe deprecated (Jun 2026) — Gemini image use karenge |
-| Video clips | Veo 3.1 (Lite / Fast / Standard) | 4–8 sec per clip, image-to-video, native audio. ~$0.05–0.60 per second (tier pe depend) |
-| Voiceover (agar Veo audio kaafi na ho) | Chirp 3 HD TTS ya Gemini TTS | Hindi voices hain. Chirp 3 HD ~$30 / 1M chars |
-| Storage | Cloud Storage bucket | Veo output ke liye zaroori ho sakta hai |
-| Joining | ffmpeg (local) | Free |
-| Bot | Telegram Bot API (python-telegram-bot) | Free |
+Ek chhota function jo koi bhi request model ki limit ke hisaab se batches mein tod de:
 
-**Auth:** Vertex AI pe Veo/image ke liye usually service account (ADC) chahiye; sirf API key se sab models chalenge ya nahi — pehle step mein test karna hai.
+```
+chunk(total=6, per_call=4)  →  [4, 2]
+chunk(total=10, per_call=4) →  [4, 4, 2]
+```
 
-### Cost estimate (ek 30 sec short)
+Limits ek jagah config mein (model → max per call), taaki model badle to sirf number badle:
 
-| Tier | 4 clips × 8 sec = 32 sec |
+| Model | Per call limit (verify in milestone 1) |
 |---|---|
-| Veo Lite | ~$2–3 |
-| Veo Fast | ~$3–10 |
-| Veo Standard | ~$13–19 |
+| Gemini image | images per request |
+| Veo 3.1 Standard | 1–4 videos per request, 4/6/8 sec per clip |
 
-Retries alag. Research + script + images = cents mein. **Har job pe budget cap** rakhenge (e.g. max $X, warna ruk ke poochhe).
+Video ke liye: har scene = ek Veo task, scenes order mein chalenge (sequence zaroori hai), aur ek scene ke multiple takes chahiye to wahi chunker unhe batch karega.
+
+## Kya-kya chahiye
+
+| Kaam | Service | Note |
+|---|---|---|
+| Research | Gemini + Grounding with Google Search | ~5,000 grounded queries/month free |
+| Script | Gemini | Structured JSON output |
+| Images / wallpapers | Gemini image model (e.g. `gemini-3.1-flash-image`) | Imagen 3/4 deprecated (Jun 2026) |
+| Video + audio | Veo 3.1 Standard | Image-to-video, native audio. ~$0.40–0.60 / sec |
+| Storage | Cloud Storage bucket (agar Veo output ke liye zaroori) | Milestone 1 mein check |
+| Joining | ffmpeg | Local, free |
+| Bot | Telegram Bot API (`python-telegram-bot`) | Naya bot @BotFather se |
+
+### Cost (Veo Standard)
+
+30 sec short = 4 clips × 8 sec = 32 sec → **~$13–19 per short**, retries alag. Isliye scene images review (step 5) zaroori hai — galat clip ka paisa bachta hai.
+Research + script + images = cents mein.
 
 ## Tech stack
 
-- Python 3.12, `google-genai` SDK (Vertex mode)
+- Python 3.12, `google-genai` SDK (Vertex mode, service account)
 - `python-telegram-bot`
 - ffmpeg
-- State: har job ka ek folder `output/<job_id>/` with `job.json` (status, script, cost). DB abhi nahi.
-- Run: shuru mein Mac pe local. Baad mein Cloud Run / VM agar 24x7 chahiye.
+- State: `output/<job_id>/job.json` (status, script, images, cost). DB nahi.
 
 ## Repo layout (target)
 
 ```
 pipeline/
-  research.py   script.py   images.py   video.py   assemble.py
-bot.py          # Telegram bot: commands + review buttons
-wallpaper/      video/   # prompt templates / styles
+  research.py  script.py  images.py  video.py  assemble.py  chunker.py
+bot.py          # Telegram: /new, review buttons, delivery
 output/         # gitignored
+credentials/    # gitignored — service account JSON yahan
 ```
 
-## Build order (milestones)
+## Build order
 
-1. **Setup check** — GCP auth, ek Gemini call, ek image, ek 4-sec Veo clip. Real cost dekho.
+1. **Setup check** — service account auth, ek Gemini call, ek image, ek 4-sec Veo Standard clip with Hindi audio. Real cost aur per-call limits note karo.
 2. **Research + script** — topic → script JSON (CLI se).
-3. **Telegram review loop** — /new, approve/edit/reject.
-4. **Wallpapers** — approve ke baad wallpapers Telegram pe.
-5. **Video** — keyframes → Veo clips → ffmpeg join → Telegram pe final short.
-6. **Slideshow** — wallpapers → video.
-7. Baad mein: auto-upload (YouTube/Instagram), scheduling, multiple topics queue.
+3. **Telegram bot** — naya bot, /new, script review loop.
+4. **Wallpapers** — count from command, chunker, Telegram pe album.
+5. **Scene images + review #2.**
+6. **Veo clips + ffmpeg join** → Telegram pe final short.
+7. **Slideshow** from wallpapers.
 
-## Open questions (tu bata)
+## Abhi bhi open
 
-1. **Telegram bot:** naya bot banayein ya `Lokal Bot` wala reuse? Sirf tu use karega (tere chat ID tak lock)?
-2. **Budget:** per video max kitna? Kaunsa Veo tier default — Lite / Fast / Standard?
-3. **Audio:** Veo ka native audio (ambient + dialogue) kaafi hai, ya alag Hindi voiceover (TTS) + background music chahiye?
-4. **Keyframe review:** clips banne se pehle images bhi approve karni hain? (Paisa bachata hai, ek step badhta hai.)
-5. **Wallpapers:** kitne per topic, aur phone / desktop / dono?
-6. **Topics kaisa content:** facts/explainer, story, motivational, devotional…? Isse script ka format tay hoga.
-7. **GCP:** service account JSON hai ya sirf API key? GCP project ID aur region?
-8. **Publishing:** abhi sirf Telegram pe deliver, ya auto-upload bhi chahiye?
+1. **Budget cap per video?** Standard pe ek short ~$13–19. Default cap suggest: $25 per job — isse upar jaane se pehle bot poochhe.
+2. **Veo audio ke baare mein:** Veo 3.1 clip ke saath khud audio banata hai — background sound aur prompt mein likhi line bolta bhi hai. Plan yahi hai ki narration line har scene ke prompt mein Hindi mein jaaye aur Veo bole. Hindi speech quality milestone 1 mein test karenge; achhi na lagi to TTS voiceover option khula hai.
+3. Bot sirf tere Telegram chat ID tak locked rahega (default yahi rakh raha hoon).
 
 ## Sources
 
@@ -107,6 +120,5 @@ output/         # gitignored
 - [Veo 3.1 Lite on Vertex AI](https://cloud.google.com/blog/products/ai-machine-learning/veo-3-1-lite-and-a-new-veo-upscaling-capability-on-vertex-ai)
 - [Imagen 4 docs / deprecation](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models/imagen/4-0-generate), [Vertex AI release notes](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/release-notes)
 - [Grounding with Google Search](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/grounding/ground-with-google-search)
-- [Text-to-Speech pricing](https://cloud.google.com/text-to-speech/pricing)
 
-> Prices secondary sources se hain aur aapas mein match nahi karte — milestone 1 mein real billing se verify karenge.
+> Prices secondary sources se hain — milestone 1 mein real billing se verify karenge.
