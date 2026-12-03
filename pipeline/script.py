@@ -88,8 +88,16 @@ def new_job(topic: str, n_wallpapers: int) -> Path:
         "research": res,
         "script": write_script(topic, res["notes"], n_wallpapers),
     }
-    (job_dir / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=2))
+    save_job(job_dir, job)
     return job_dir
+
+
+def load_job(job_dir: Path) -> dict:
+    return json.loads((job_dir / "job.json").read_text())
+
+
+def save_job(job_dir: Path, job: dict) -> None:
+    (job_dir / "job.json").write_text(json.dumps(job, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
