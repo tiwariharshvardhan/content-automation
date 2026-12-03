@@ -3,7 +3,8 @@
 Status flow:
   wallpaper: researching -> writing -> making_wallpapers -> done
   video/both: researching -> writing -> script_review -> (edit: revising -> script_review)
-              -> script_approved (video steps come in later milestones) | rejected
+              -> making_scenes -> scene_review -> (redo N: making_scenes -> scene_review)
+              -> scenes_approved (Veo clips come in the next milestone) | rejected
   any step can end in: error
 """
 import json
@@ -15,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from .images import generate_wallpapers
+from .images import generate_scenes, generate_wallpapers
 from .request import parse_request
 from .research import research
 from .script import write_script
@@ -119,7 +120,12 @@ def script_action(job_id: str, action: str, feedback: str = "") -> None:
     if job["status"] != "script_review":
         raise ValueError(f"Script review mein nahi hai (status: {job['status']})")
     if action == "approve":
-        update(job_id, status="script_approved")
+        update(job_id, status="making_scenes")
+        try:
+            _run_bg(job_id, _scenes, None, "")
+        except Busy:
+            update(job_id, status="script_review")
+            raise
     elif action == "reject":
         update(job_id, status="rejected")
     elif action == "edit":
@@ -141,3 +147,32 @@ def _revise(job_id: str, feedback: str) -> None:
                           previous=job["script"], feedback=feedback)
     script["wallpaper_prompts"] = job["script"]["wallpaper_prompts"]  # wallpapers already made; keep them
     update(job_id, script=script, status="script_review", feedback=job.get("feedback", []) + [feedback])
+
+
+def _scenes(job_id: str, only: int | None, note: str) -> None:
+    errors = generate_scenes(job_dir(job_id), load(job_id)["script"], only, note)
+    update(job_id, status="scene_review", scene_errors=errors)
+
+
+def scenes_action(job_id: str, action: str, scene: int = 0, note: str = "") -> None:
+    """scene is 1-based (as shown on the page)."""
+    job = load(job_id)
+    if job["status"] != "scene_review":
+        raise ValueError(f"Scene review mein nahi hai (status: {job['status']})")
+    n = len(job["script"]["scenes"])
+    if action == "approve":
+        missing = [i + 1 for i in range(n) if not (job_dir(job_id) / "scenes" / f"scene_{i + 1:02d}.png").exists()]
+        if missing:
+            raise ValueError(f"Scene {missing} ki image nahi bani — pehle Redo karo")
+        update(job_id, status="scenes_approved")
+    elif action == "redo":
+        if not 1 <= scene <= n:
+            raise ValueError(f"Scene 1-{n} mein se chuno")
+        update(job_id, status="making_scenes", redoing=scene)
+        try:
+            _run_bg(job_id, _scenes, scene - 1, note.strip())
+        except Busy:
+            update(job_id, status="scene_review")
+            raise
+    else:
+        raise ValueError("action: approve / redo")

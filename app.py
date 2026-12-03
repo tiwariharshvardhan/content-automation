@@ -24,6 +24,21 @@ class ScriptAction(BaseModel):
     feedback: str = ""
 
 
+class SceneAction(BaseModel):
+    action: str
+    scene: int = 0
+    note: str = ""
+
+
+def _file(d: Path, name: str) -> Path:
+    # Only our own generated names: wallpaper_NN.png / scene_NN.png
+    folder = {"wallpaper": "wallpapers", "scene": "scenes"}.get(name.split("_")[0])
+    f = d / folder / name if folder else None
+    if not f or "/" in name or ".." in name or not f.is_file():
+        raise HTTPException(404, "File nahi mili")
+    return f
+
+
 def _dir(job_id: str) -> Path:
     try:
         return jobs.job_dir(job_id)
@@ -62,7 +77,9 @@ def api_get(job_id: str):
         job["script"] = {"title": job["script"]["title"]}  # wallpaper prompts stay hidden
     elif "script" in job:
         job["script"] = {k: v for k, v in job["script"].items() if k != "wallpaper_prompts"}
-    job["files"] = sorted(p.name for p in (d / "wallpapers").glob("*.png")) if (d / "wallpapers").exists() else []
+    job["files"] = sorted(p.name for p in (d / "wallpapers").glob("*.png"))
+    # ?v=mtime so a redone scene image isn't served from browser cache
+    job["scene_files"] = {p.name: int(p.stat().st_mtime) for p in sorted((d / "scenes").glob("*.png"))}
     return job
 
 
@@ -78,12 +95,21 @@ def api_script(job_id: str, body: ScriptAction):
     return {"ok": True}
 
 
+@app.post("/api/jobs/{job_id}/scenes")
+def api_scenes(job_id: str, body: SceneAction):
+    _dir(job_id)
+    try:
+        jobs.scenes_action(job_id, body.action, body.scene, body.note[:500])
+    except jobs.Busy:
+        raise HTTPException(429, "Server busy, thodi der baad try karo")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
 @app.get("/api/jobs/{job_id}/files/{name}")
 def api_file(job_id: str, name: str, download: bool = False):
-    f = _dir(job_id) / "wallpapers" / name
-    if "/" in name or ".." in name or not f.is_file():
-        raise HTTPException(404, "File nahi mili")
-    return FileResponse(f, filename=name if download else None)
+    return FileResponse(_file(_dir(job_id), name), filename=name if download else None)
 
 
 @app.get("/api/jobs/{job_id}/zip")

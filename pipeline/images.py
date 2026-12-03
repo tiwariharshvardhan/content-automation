@@ -9,12 +9,16 @@ from .chunker import IMAGES_PER_BATCH, chunk
 from .gcp import IMAGE_MODEL, client
 
 
-def generate_image(prompt: str, path: Path, aspect: str = "9:16", size: str = "2K", tries: int = 5) -> Path:
+def generate_image(prompt: str, path: Path, aspect: str = "9:16", size: str = "2K",
+                   ref: bytes | None = None, tries: int = 5) -> Path:
+    """ref: an earlier image to copy characters/style from (keeps video scenes consistent)."""
     cfg = types.GenerateContentConfig(
         response_modalities=["IMAGE"], image_config=types.ImageConfig(aspect_ratio=aspect, image_size=size))
+    contents = [types.Part.from_bytes(data=ref, mime_type="image/png"),
+                "Use the same characters, look and visual style as this reference image. New scene: " + prompt] if ref else prompt
     for attempt in range(1, tries + 1):
         try:
-            r = client().models.generate_content(model=IMAGE_MODEL, contents=prompt, config=cfg)
+            r = client().models.generate_content(model=IMAGE_MODEL, contents=contents, config=cfg)
             parts = [p for p in (r.candidates[0].content.parts or []) if p.inline_data]
             if not parts:
                 raise RuntimeError("no image in response (maybe blocked by safety filter)")
@@ -29,18 +33,46 @@ def generate_image(prompt: str, path: Path, aspect: str = "9:16", size: str = "2
             time.sleep(wait)
 
 
-def generate_wallpapers(job_dir: Path, prompts: list[str]) -> tuple[list[Path], list[str]]:
-    """Returns (files made, error messages). One failed wallpaper doesn't kill the rest."""
-    out = job_dir / "wallpapers"
-    out.mkdir(exist_ok=True)
+def generate_many(jobs: list[tuple[str, Path]], size: str = "2K", ref: bytes | None = None) -> tuple[list[Path], list[str]]:
+    """Returns (files made, error messages). One failed image doesn't kill the rest."""
     files, errors = [], []
-    jobs = [(p, out / f"wallpaper_{i:02d}.png") for i, p in enumerate(prompts, 1)]
     for batch in chunk(jobs, IMAGES_PER_BATCH):
         with ThreadPoolExecutor(len(batch)) as pool:
-            futures = [(path, pool.submit(generate_image, p, path)) for p, path in batch]
+            futures = [(path, pool.submit(generate_image, p, path, size=size, ref=ref)) for p, path in batch]
             for path, f in futures:
                 try:
                     files.append(f.result())
                 except Exception as e:
                     errors.append(f"{path.name}: {e}"[:200])
     return files, errors
+
+
+def generate_wallpapers(job_dir: Path, prompts: list[str]) -> tuple[list[Path], list[str]]:
+    out = job_dir / "wallpapers"
+    out.mkdir(exist_ok=True)
+    return generate_many([(p, out / f"wallpaper_{i:02d}.png") for i, p in enumerate(prompts, 1)])
+
+
+def scene_prompt(script: dict, i: int) -> str:
+    sc = script["scenes"][i]
+    return f"Vertical 9:16 film still, no text. Style: {script['style']}. Characters: {script['characters'] or 'none'}. Scene: {sc['visual_prompt']}"
+
+
+def scene_path(job_dir: Path, i: int) -> Path:
+    return job_dir / "scenes" / f"scene_{i + 1:02d}.png"
+
+
+def generate_scenes(job_dir: Path, script: dict, only: int | None = None, note: str = "") -> list[str]:
+    """Keyframe per scene (1K is plenty: Veo renders 720p). Scene 1 is made first and used as the
+    reference for the rest so characters/style match. only=i redoes one scene. Returns errors."""
+    (job_dir / "scenes").mkdir(exist_ok=True)
+    extra = f" Extra direction: {note}" if note else ""
+    first = scene_path(job_dir, 0)
+    if only is None or only == 0:
+        _, errors = generate_many([(scene_prompt(script, 0) + extra, first)], size="1K")
+        if errors or only == 0:
+            return errors
+    ref = first.read_bytes() if first.exists() else None
+    todo = [only] if only is not None else range(1, len(script["scenes"]))
+    _, errors = generate_many([(scene_prompt(script, i) + extra, scene_path(job_dir, i)) for i in todo], size="1K", ref=ref)
+    return errors

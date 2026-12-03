@@ -59,10 +59,11 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const STATUS = {
   researching: "Research ho rahi hai…", writing: "Script / prompts likh rahe hain…",
   making_wallpapers: "Wallpapers ban rahe hain…", revising: "Script badal rahi hai…",
-  script_review: "Script ready — review karo", script_approved: "Script approved ✅ (video steps jald aayenge)",
+  script_review: "Script ready — review karo", making_scenes: "Scene images ban rahi hain… (2–4 min)",
+  scene_review: "Scene images ready — review karo", scenes_approved: "Scenes approved ✅ (Veo clips jald aayenge)",
   rejected: "Rejected", done: "Ho gaya ✅", error: "Error",
 };
-const BUSY = new Set(["researching", "writing", "making_wallpapers", "revising"]);
+const BUSY = new Set(["researching", "writing", "making_wallpapers", "revising", "making_scenes"]);
 let jobId = new URLSearchParams(location.hash.slice(1)).get("job");
 let timer = null;
 
@@ -125,6 +126,26 @@ function render(job) {
     h += `</div>`;
   }
 
+  if (s?.scenes && ["making_scenes", "scene_review", "scenes_approved"].includes(job.status)) {
+    const making = job.status === "making_scenes";
+    h += `<div class="card"><h2>🎞 Scene images · ${Object.keys(job.scene_files).length}/${s.scenes.length}</h2>
+      <p class="hint">Har clip isi image se shuru hoga. Galat lage to us scene ka Redo karo.</p>`;
+    if (making) h += `<div class="status"><span class="spin" aria-hidden="true"></span><span>${job.redoing ? `Scene ${job.redoing} dobara ban rahi hai…` : "Ban rahi hain…"}</span></div>`;
+    h += `<div class="grid">${s.scenes.map((x, i) => {
+      const f = `scene_${String(i + 1).padStart(2, "0")}.png`, v = job.scene_files[f];
+      return `<figure>${v ? `<img src="/api/jobs/${jobId}/files/${f}?v=${v}" alt="Clip ${i + 1} scene image">` : `<div class="hint" style="aspect-ratio:9/16;display:grid;place-items:center;border:1px dashed var(--line);border-radius:8px">Clip ${i + 1}</div>`}
+        <figcaption><b>Clip ${i + 1}</b> · ${x.duration}s
+        ${job.status === "scene_review" ? `<br><button class="secondary" data-scene="${i + 1}">🔁 Redo</button>` : ""}</figcaption></figure>`;
+    }).join("")}</div>`;
+    (job.scene_errors || []).forEach(e => h += `<p class="err hint">⚠️ ${esc(e)}</p>`);
+    if (job.status === "scene_review") {
+      h += `<label for="note" class="hint" style="display:block;margin-top:12px">Redo ke liye note (optional)</label>
+        <textarea id="note" placeholder="zyada close-up, raat ka scene"></textarea>
+        <div class="row"><button class="ok" data-sact="approve">✅ Scenes approve</button></div>`;
+    }
+    h += `</div>`;
+  }
+
   if (job.mode !== "video") {
     const making = job.status === "making_wallpapers" || job.wallpaper_status === "making";
     h += `<div class="card"><h2>🖼 Wallpapers · ${job.files.length}/${job.wallpapers}</h2>`;
@@ -138,11 +159,13 @@ function render(job) {
     (job.wallpaper_errors || []).forEach(e => h += `<p class="err hint">⚠️ ${esc(e)}</p>`);
     h += `</div>`;
   }
-  const fb = $("#fb"), typed = fb?.value, focused = document.activeElement === fb;  // keep feedback across polls
+  // keep typed text across polls
+  const kept = ["#fb", "#note"].map(sel => [sel, $(sel)?.value, document.activeElement === $(sel)]);
   $("#job").innerHTML = h;
-  if (typed && $("#fb")) $("#fb").value = typed;
-  if (focused) $("#fb")?.focus();
+  kept.forEach(([sel, v, focused]) => { if (v && $(sel)) $(sel).value = v; if (focused) $(sel)?.focus(); });
   document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act(b.dataset.act));
+  document.querySelectorAll("[data-sact]").forEach(b => b.onclick = () => sceneAct("approve"));
+  document.querySelectorAll("[data-scene]").forEach(b => b.onclick = () => sceneAct("redo", +b.dataset.scene));
 }
 
 async function act(action) {
@@ -151,6 +174,15 @@ async function act(action) {
   document.querySelectorAll("[data-act]").forEach(b => b.disabled = true);
   try { await api(`/api/jobs/${jobId}/script`, { method: "POST", body: JSON.stringify({ action, feedback }) }); }
   catch (err) { alert(err.message); }
+  clearTimeout(timer); poll();
+}
+
+async function sceneAct(action, scene = 0) {
+  const note = $("#note")?.value || "";
+  document.querySelectorAll("[data-sact],[data-scene]").forEach(b => b.disabled = true);
+  try { await api(`/api/jobs/${jobId}/scenes`, { method: "POST", body: JSON.stringify({ action, scene, note }) }); }
+  catch (err) { alert(err.message); }
+  if ($("#note")) $("#note").value = "";
   clearTimeout(timer); poll();
 }
 
