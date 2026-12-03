@@ -9,9 +9,11 @@ import os
 import re
 from pathlib import Path
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaDocument, Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
+from pipeline.chunker import TELEGRAM_ALBUM_MAX, chunk
+from pipeline.images import generate_wallpapers
 from pipeline.script import load_job, new_job, save_job, write_script
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -107,7 +109,8 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if action == "approve":
         job["status"] = "approved"
         save_job(job_dir, job)
-        await q.message.reply_text("✅ Approved. (Images/video next milestones mein judenge.)")
+        await q.message.reply_text("✅ Approved.")
+        await make_wallpapers(update, job_dir)
     elif action == "reject":
         job["status"] = "rejected"
         save_job(job_dir, job)
@@ -115,6 +118,33 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     elif action == "edit":
         context.chat_data["editing"] = job_id
         await q.message.reply_text("✏️ Kya badalna hai? Feedback likh ke bhej.")
+
+
+async def make_wallpapers(update: Update, job_dir: Path) -> None:
+    job = load_job(job_dir)
+    prompts = job["script"]["wallpaper_prompts"]
+    chat = update.effective_chat
+    await chat.send_message(f"🖼 {len(prompts)} wallpapers ban rahe hain (2K, 9:16)…")
+    try:
+        files, errors = await asyncio.to_thread(generate_wallpapers, job_dir, prompts)
+        job["wallpaper_files"] = [f.name for f in files]
+        job["status"] = "wallpapers_done"
+        save_job(job_dir, job)
+        # Sent as documents so Telegram doesn't compress them
+        for album in chunk(files, TELEGRAM_ALBUM_MAX):
+            if len(album) == 1:  # Telegram albums need 2-10 items
+                await chat.send_document(album[0].read_bytes(), filename=album[0].name, read_timeout=120, write_timeout=120)
+            else:
+                await chat.send_media_group([InputMediaDocument(f.read_bytes(), filename=f.name) for f in album],
+                                            read_timeout=120, write_timeout=120)
+    except Exception as e:
+        logging.exception("wallpapers failed")
+        await chat.send_message(f"❌ Wallpapers fail: {e}"[:1000] + f"\nFiles (agar bane): {job_dir}/wallpapers")
+        return
+    msg = f"✅ {len(files)}/{len(prompts)} wallpapers ready."
+    if errors:
+        msg += "\n⚠️ Fail:\n" + "\n".join(errors)
+    await chat.send_message(msg[:4000])
 
 
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -144,7 +174,8 @@ def main() -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     if not token:
         raise SystemExit("TELEGRAM_BOT_TOKEN missing in .env")
-    app = Application.builder().token(token).build()
+    # concurrent: a long generation must not block other messages/buttons
+    app = Application.builder().token(token).concurrent_updates(True).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("new", new))
     app.add_handler(CallbackQueryHandler(on_button))

@@ -101,6 +101,12 @@ Abhi verify nahi: per-call limits (multiple images/videos ek call mein), 1080p, 
 Test topic par: 5 sources, 4 scenes (28 sec), Devanagari narration, same character har scene mein, 6 wallpaper prompts.
 Dhyan: narration 20–23 words per 8 sec aa rahi hai — Veo clip mein fit hogi ya nahi, milestone 6 mein dekhna.
 
+## Milestone 4 results (2026-12-03) ✅
+
+Approve → wallpapers (2K = 1536×2752, 9:16) → Telegram pe documents album (uncompressed).
+Chunker: 4 parallel at a time, Telegram album max 10.
+Dhyan: image model 4 parallel calls pe **429 RESOURCE_EXHAUSTED** deta hai (shared quota). Backoff retry (15s→30s→60s→120s) se sab ban jaate hain, par 4 wallpapers ~4 min lete hain. 4K bhi chalta hai (3072×5504, ~16 MB).
+
 ## Tech stack
 
 - Python 3.12, `google-genai` SDK (Vertex mode, service account)
