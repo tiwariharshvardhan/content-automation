@@ -1,5 +1,7 @@
+import logging
 import os
 import threading
+import time
 from functools import cache
 
 from dotenv import load_dotenv
@@ -7,13 +9,28 @@ from google import genai
 
 load_dotenv(".env")
 
-# Confirmed working in scripts/setup_check.py (2026-12-03)
+# Text: research + prompt/script writing (the LLM between your idea and the media models)
 TEXT_MODEL = "gemini-3-flash-preview"
-IMAGE_MODEL = "gemini-3.1-flash-image"
-VEO_MODEL = "veo-3.1-generate-001"
+# Images: Nano Banana 2.1 (fastest image model on Vertex, generateContent)
+IMAGE_MODEL = "gemini-nano-banana-2.1"
+# Video: Omni 1.2 Flash (Interactions API only, not generateContent)
+VIDEO_MODEL = "gemini-omni-1.2-flash"
 
 
 _lock = threading.Lock()
+
+
+def generate_text(tries: int = 5, **kwargs):
+    """models.generate_content on the text model with a long backoff on 429 (shared project quota)."""
+    for attempt in range(1, tries + 1):
+        try:
+            return client().models.generate_content(model=TEXT_MODEL, **kwargs)
+        except Exception as e:
+            if "429" not in str(e) or attempt == tries:
+                raise
+            wait = 15 * 2 ** (attempt - 1)  # 15, 30, 60, 120 s
+            logging.warning("text model 429, retry %d in %ds", attempt, wait)
+            time.sleep(wait)
 
 
 def client(location: str | None = None) -> genai.Client:
@@ -25,7 +42,7 @@ def client(location: str | None = None) -> genai.Client:
 
 @cache
 def _client(location: str | None) -> genai.Client:
-    # Gemini lives on "global"; Veo needs a region like us-central1
+    # Gemini, Nano Banana and Omni all run on "global"
     return genai.Client(
         vertexai=True,
         project=os.environ["GOOGLE_CLOUD_PROJECT"],

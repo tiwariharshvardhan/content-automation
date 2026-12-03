@@ -36,7 +36,7 @@ def _file(d: Path, name: str) -> Path:
     folder = {"wallpaper": "wallpapers", "scene": "scenes", "clip": "clips"}.get(name.split("_")[0])
     f = d / folder / name if folder else None
     if not f or "/" in name or ".." in name or not f.is_file():
-        raise HTTPException(404, "File nahi mili")
+        raise HTTPException(404, "File not found")
     return f
 
 
@@ -44,18 +44,18 @@ def _dir(job_id: str) -> Path:
     try:
         return jobs.job_dir(job_id)
     except KeyError:
-        raise HTTPException(404, "Job nahi mila")
+        raise HTTPException(404, "Job not found")
 
 
 @app.post("/api/transcribe")
 async def api_transcribe(audio: UploadFile):
     data = await audio.read(MAX_AUDIO + 1)
     if not data or len(data) > MAX_AUDIO:
-        raise HTTPException(400, "Audio khaali ya bahut bada")
+        raise HTTPException(400, "Audio is empty or too large")
     try:
         return {"text": transcribe(data)}
     except Exception as e:
-        raise HTTPException(500, f"Transcribe fail: {e}"[:300])
+        raise HTTPException(500, f"Transcription failed: {e}"[:300])
 
 
 @app.post("/api/jobs")
@@ -64,7 +64,7 @@ def api_create(body: NewJob):
     try:
         return {"id": jobs.create(text, body.mode)}
     except jobs.Busy:
-        raise HTTPException(429, "Server busy, thodi der baad try karo")
+        raise HTTPException(429, "Server is busy, try again in a few minutes")
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -91,7 +91,7 @@ def api_script(job_id: str, body: ScriptAction):
     try:
         jobs.script_action(job_id, body.action, body.feedback[:1000])
     except jobs.Busy:
-        raise HTTPException(429, "Server busy, thodi der baad try karo")
+        raise HTTPException(429, "Server is busy, try again in a few minutes")
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"ok": True}
@@ -103,7 +103,7 @@ def api_scenes(job_id: str, body: SceneAction):
     try:
         jobs.scenes_action(job_id, body.action, body.scene, body.note[:500])
     except jobs.Busy:
-        raise HTTPException(429, "Server busy, thodi der baad try karo")
+        raise HTTPException(429, "Server is busy, try again in a few minutes")
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"ok": True}
@@ -115,7 +115,7 @@ def api_clips(job_id: str, body: SceneAction):
     try:
         jobs.clips_action(job_id, body.action)
     except jobs.Busy:
-        raise HTTPException(429, "Server busy, thodi der baad try karo")
+        raise HTTPException(429, "Server is busy, try again in a few minutes")
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"ok": True}
@@ -130,7 +130,7 @@ def api_file(job_id: str, name: str, download: bool = False):
 def api_zip(job_id: str):
     files = sorted((_dir(job_id) / "wallpapers").glob("*.png"))
     if not files:
-        raise HTTPException(404, "Abhi koi file nahi")
+        raise HTTPException(404, "No files yet")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:  # PNGs are already compressed
         for f in files:
