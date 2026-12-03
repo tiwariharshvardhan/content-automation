@@ -65,7 +65,7 @@ def scene_path(job_dir: Path, i: int) -> Path:
 
 
 def generate_scenes(job_dir: Path, script: dict, only: int | None = None, note: str = "") -> list[str]:
-    """Keyframe per scene (1K is plenty: Veo renders 720p). Scene 1 is made first and used as the
+    """Keyframe per scene (1K is plenty: clips render at 720p). Scene 1 is made first and used as the
     reference for the rest so characters/style match. only=i redoes one scene. Returns errors."""
     (job_dir / "scenes").mkdir(exist_ok=True)
     extra = f" Extra direction: {note}" if note else ""

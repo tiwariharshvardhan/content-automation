@@ -1,6 +1,6 @@
 from google.genai import types
 
-from .gcp import TEXT_MODEL, client
+from .gcp import generate_text
 
 PROMPT = """Topic: {topic}
 
@@ -15,8 +15,7 @@ Only include facts you found support for."""
 
 
 def research(topic: str) -> dict:
-    r = client().models.generate_content(
-        model=TEXT_MODEL,
+    r = generate_text(
         contents=PROMPT.format(topic=topic),
         config=types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())]),
     )

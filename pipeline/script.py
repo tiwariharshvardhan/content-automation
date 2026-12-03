@@ -3,13 +3,13 @@ import json
 from google.genai import types
 from pydantic import BaseModel, Field
 
-from .gcp import TEXT_MODEL, client
+from .gcp import generate_text
 
 MAX_SECONDS = 32  # 4 clips x 8 sec
 
 
 class Scene(BaseModel):
-    visual_prompt: str = Field(description="English prompt for Veo: subject, action, camera, lighting. Must repeat the style and character descriptions. Purely visual: never describe text, words, labels, numbers, clocks, signs, screens with writing, buttons or UI.")
+    visual_prompt: str = Field(description="English prompt for the video model: subject, action, camera, lighting. Must repeat the style and character descriptions. Purely visual: never describe text, words, labels, numbers, clocks, signs, screens with writing, buttons or UI.")
     duration: int = Field(description="Clip length in seconds: 4, 6 or 8 only")  # Gemini schema rejects int enums
     narration: str = Field(description="Hindi/Hinglish line spoken in this clip, in Devanagari. Must fit in the duration (about 2.5 words per second).")
     caption: str = Field(description="Short on-screen caption, Hinglish in Roman script")
@@ -44,7 +44,7 @@ Rules:
 
 
 PROMPT = """You write scripts for Hindi/Hinglish YouTube Shorts (9:16) in the
-"aisa kyun hota hai" facts/story style. Each scene becomes one Veo AI video clip
+"aisa kyun hota hai" facts/story style. Each scene becomes one AI video clip
 with its own audio, so the narration is spoken inside the clip.
 
 Topic: {topic}
@@ -71,8 +71,7 @@ def write_script(topic: str, notes: str, n_wallpapers: int, mode: str = "both",
     if previous and feedback:
         fb = f"\nRevise this previous version:\n{json.dumps(previous, ensure_ascii=False)}\nUser feedback: {feedback}"
     schema, prompt = (WallpaperSet, WALL_PROMPT) if mode == "wallpaper" else (Script, PROMPT)
-    r = client().models.generate_content(
-        model=TEXT_MODEL,
+    r = generate_text(
         contents=prompt.format(topic=topic, notes=notes, max_s=MAX_SECONDS, n_wall=n_wallpapers, feedback=fb),
         config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=schema),
     )

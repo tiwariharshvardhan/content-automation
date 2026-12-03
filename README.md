@@ -10,8 +10,11 @@ Automated content pipeline: give a topic → research → script → human revie
 5. **Generate** — on approval, generates the content.
 
 ## Modules
-- `wallpaper/` — wallpaper generation (Vertex AI Imagen)
-- `video/` — video generation (Vertex AI Veo)
+- Images: Nano Banana 2.1 (`gemini-nano-banana-2.1`)
+- Video: Omni 1.2 Flash (`gemini-omni-1.2-flash`, Interactions API)
+- Text / prompt writing: `gemini-3-flash-preview`
+
+Model IDs live in `pipeline/gcp.py`.
 
 ## Setup
 Copy `.env.example` to `.env` and fill in your Google Cloud details. Never commit `.env`.
