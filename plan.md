@@ -95,6 +95,12 @@ Research + script + images = cents mein.
 
 Abhi verify nahi: per-call limits (multiple images/videos ek call mein), 1080p, real cost (billing report se dekhna).
 
+## Milestone 2 results (2026-12-03) ✅
+
+`.venv/bin/python -m pipeline.script "<topic>" --wallpapers 6` → `output/<job_id>/job.json` (research notes + sources + script).
+Test topic par: 5 sources, 4 scenes (28 sec), Devanagari narration, same character har scene mein, 6 wallpaper prompts.
+Dhyan: narration 20–23 words per 8 sec aa rahi hai — Veo clip mein fit hogi ya nahi, milestone 6 mein dekhna.
+
 ## Tech stack
 
 - Python 3.12, `google-genai` SDK (Vertex mode, service account)
