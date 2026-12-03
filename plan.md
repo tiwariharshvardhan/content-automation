@@ -91,7 +91,9 @@ Cloud Run service (FastAPI, Python) — ek hi container: website + API + backgro
 2. ✅ **API + background jobs** (`app.py`, `pipeline/jobs.py`).
 3. ✅ **Website** (`web/index.html`) — text + mic, wallpaper grid + download + zip, script review (Approve / Edit / Reject). Local pe browser mein test kiya.
    Local chalao: `.venv/bin/uvicorn app:app --port 8080` → http://localhost:8080
-4. **Deploy** — Dockerfile (Python + ffmpeg), Cloud Run, live link. *Is step ke baad demo-able link (wallpapers).*
+4. ✅ **Deploy** — live: **https://content-automation-149983535476.us-central1.run.app**
+   Redeploy: `./deploy.sh`. Bucket `gs://lokal-bot-content` (private) `output/` pe mounted. Budget alert ₹4000 (50/90/100% pe email).
+   Band karna: `gcloud run services delete content-automation --region us-central1`
 5. **Video: script review** card (Approve / Edit / Reject).
 6. **Scene images + review** (Approve / Redo N).
 7. **Veo clips** — chunker se batches (Veo quota dekh ke), progress, retry.

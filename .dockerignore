@@ -1,0 +1,10 @@
+# Never upload secrets or local data to Cloud Build
+.env
+credentials/
+output/
+.venv/
+.git/
+.vscode/
+__pycache__/
+tests/
+scripts/
